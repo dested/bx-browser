@@ -2,6 +2,14 @@
 
 Newest first. Append-only; supersede, never delete.
 
+## 2026-11-02 — Chrome always launches with its sandbox on
+
+**Why:** Playwright passes --no-sandbox unless `chromiumSandbox: true`, and bx points a
+persistent, signed-in profile at arbitrary sites. Unsandboxed, any renderer RCE (the
+CVE-2026-118306/118331/118344/118348 class, fixed in Chrome 156.0.8078.73) runs as Sal.
+The Windows sandbox needs no setup; the smoke suite passes unchanged.
+**Rejected:** relying on Chrome's auto-update alone.
+
 ## 2026-10-12 — Recording is a CDP screencast of one tab, never a relaunch
 
 **Why:** recordVideo is a context-creation option, so every start and stop

@@ -844,6 +844,8 @@ export class Session {
     console.log(`[${new Date().toISOString()}] ${seedOsPasswordCheck(this.profileDir)}`);
     const options = {
       channel: "chrome",
+      // Playwright adds --no-sandbox unless this is true, and bx browses arbitrary sites.
+      chromiumSandbox: true,
       headless: this.headless,
       viewport: { width: 1280, height: 800 },
       // 64 MB: an uncapped disk cache is most of a profile's ~84 MB.

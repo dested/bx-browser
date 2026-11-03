@@ -1,5 +1,11 @@
 # Updates
 
+## 2026-11-02 — Chrome launches sandboxed
+Playwright adds --no-sandbox unless chromiumSandbox is true, so every bx Chrome ran
+unsandboxed. The launch now sets it; chrome://sandbox shows renderers at Lockdown /
+Untrusted. tsc clean, smoke 21/0. Live daemons pick it up when they respawn.
+Touched: src/daemon/session.ts
+
 ## 2026-10-12 — Cut over to bx.exe on this machine
 G:\code\bx\dist first on the user PATH; the global bun link now points at G:\code\bx
 (was bx-live); skill reinstalled. Fixed a bx.exe cold-start hang (b3d35a7): the daemon
