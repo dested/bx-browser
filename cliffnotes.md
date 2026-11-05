@@ -107,6 +107,10 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
 
 ## Gotchas
 
+- **One tree, two OSes (since 2026-11-04).** `W:\code\bx` is the only copy; Windows runs it through
+  `\\wsl.localhost\sal\w\code\bx` links (bun global link, `W:\code\bx\dist` on the user PATH), so `node_modules` holds every
+  platform's packages. Reinstall from scratch with `bun install --os='*' --cpu='*'`; never `bun install`
+  from the Windows side, and a plain one in WSL only on an existing tree.
 - `cmd<T>` trusts the daemon's payload shape — compile-time contract only. If a
   session.ts return shape changes, agent/tools.ts and cli.ts break at runtime
   with no tsc error. Change protocol.ts first, then grep call sites.
