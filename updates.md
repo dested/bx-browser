@@ -1,5 +1,15 @@
 # Updates
 
+## 2026-11-09 — bx evaluated: advice, no code changed
+Five Opus research agents plus a Fable lead measured bx against four rivals, mined
+1,759 transcripts and 1.18M daemon log lines, and surveyed the field. bx's first look is
+9-60x smaller than any rival's and its text is 1% of tool-result tokens; the findings are
+four defects (dialogs cancelled silently, headed snaps at device pixels, console/net
+scope, the WSL call path), a skill that teaches a loop agents don't run, and gaps
+(viewport, upload, attach). Report: plans/2026-11-09-bx-evaluation-report.md; evidence:
+plans/2026-11-09-bx-eval/evidence.md. Seven decisions are waiting on Sal.
+Touched: plans/ only
+
 ## 2026-11-02 — Chrome launches sandboxed
 Playwright adds --no-sandbox unless chromiumSandbox is true, so every bx Chrome ran
 unsandboxed. The launch now sets it; chrome://sandbox shows renderers at Lockdown /
