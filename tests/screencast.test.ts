@@ -6,7 +6,7 @@
 
 import { expect, test } from "bun:test";
 
-import { FramePacer, FrameRing, vp8Args, type Frame } from "../src/daemon/screencast.ts";
+import { FramePacer, FrameRing, vp8Args, webmCodec, type Frame } from "../src/daemon/screencast.ts";
 
 test("the first frame writes nothing; it is held until the next one", () => {
   const pacer = new FramePacer(25);
@@ -125,4 +125,15 @@ test("clip starts with the frame on screen at `from`, moved up to `from`", () =>
   expect(ring.clip(1000).map((f) => f.at)).toEqual([1000, 5000]);
   expect(ring.clip(6000).map((f) => f.at)).toEqual([6000]);
   expect(new FrameRing(60, 30).clip(0)).toEqual([]);
+});
+
+test("vp8Args keeps VP8 by default and names libvpx-vp9 for VP9", () => {
+  const vp8 = vp8Args("out.webm", { width: 640, height: 480 });
+  expect(vp8[vp8.indexOf("-c:v", vp8.indexOf("pipe:0")) + 1]).toBe("vp8");
+  const vp9 = vp8Args("out.webm", { width: 640, height: 480 }, 1, "vp9");
+  expect(vp9[vp9.indexOf("-c:v", vp9.indexOf("pipe:0")) + 1]).toBe("libvpx-vp9");
+});
+
+test("webmCodec falls back to VP8 when the probe can't run", () => {
+  expect(webmCodec("/nonexistent/ffmpeg-for-bx-test")).toBe("vp8");
 });

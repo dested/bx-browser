@@ -6,7 +6,7 @@
 //
 // Node runtime (like the rest of src/daemon): node:* only, no Bun.*.
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import os from "node:os";
@@ -228,7 +228,7 @@ function even(n: number): number {
  * recordVideo's VP8 settings, fed JPEGs over a pipe at a constant 25 fps.
  * One thread keeps up live; a ring encoded at save time gets more.
  */
-export function vp8Args(file: string, size: { width: number; height: number }, threads = 1): string[] {
+export function vp8Args(file: string, size: { width: number; height: number }, threads = 1, codec: WebmCodec = "vp8"): string[] {
   const w = even(size.width);
   const h = even(size.height);
   return [
@@ -236,11 +236,30 @@ export function vp8Args(file: string, size: { width: number; height: number }, t
     "-f", "image2pipe", "-avioflags", "direct", "-fpsprobesize", "0", "-probesize", "32", "-analyzeduration", "0",
     "-framerate", String(OUTPUT_FPS), "-c:v", "mjpeg", "-i", "pipe:0",
     "-y", "-an", "-r", String(OUTPUT_FPS),
-    "-c:v", "vp8", "-qmin", "0", "-qmax", "50", "-crf", "8", "-deadline", "realtime", "-speed", "8",
+    "-c:v", codec === "vp9" ? "libvpx-vp9" : "vp8", "-qmin", "0", "-qmax", "50", "-crf", "8", "-deadline", "realtime", "-speed", "8",
     "-b:v", "1M", "-threads", String(threads),
     "-vf", `pad=${w}:${h}:0:0:gray,crop=${w}:${h}:0:0`,
     file,
   ];
+}
+
+export type WebmCodec = "vp8" | "vp9";
+const codecs = new Map<string, WebmCodec>();
+
+/**
+ * The webm codec an ffmpeg build can write: VP8 when it has an encoder for it, else VP9.
+ * Playwright's ffmpeg-1013 (Playwright 1.64+) ships libvpx-vp9 only, so `-c:v vp8` fails there
+ * with "Encoder not found". Probed once per binary; VP9 is written by libvpx-vp9.
+ */
+export function webmCodec(ffmpegPath: string): WebmCodec {
+  const known = codecs.get(ffmpegPath);
+  if (known) return known;
+  const r = spawnSync(ffmpegPath, ["-hide_banner", "-encoders"], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
+  // A failed probe keeps the old behaviour (VP8); VP9 only when the build answered and lacks VP8.
+  const answered = !r.error && r.status === 0 && typeof r.stdout === "string" && r.stdout.includes("Encoders:");
+  const codec: WebmCodec = !answered || /\(codec vp8\)/.test(r.stdout) ? "vp8" : "vp9";
+  codecs.set(ffmpegPath, codec);
+  return codec;
 }
 
 /** How often a live encoder writes out the held frame on a still page. */
@@ -269,7 +288,7 @@ export class Vp8Encoder {
     opts: { live?: boolean; threads?: number } = {},
   ) {
     this.file = file;
-    this.proc = spawn(ffmpegPath, vp8Args(file, size, opts.threads), {
+    this.proc = spawn(ffmpegPath, vp8Args(file, size, opts.threads, webmCodec(ffmpegPath)), {
       stdio: ["pipe", "ignore", "pipe"],
       windowsHide: true,
     });
