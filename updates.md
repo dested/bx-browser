@@ -1,5 +1,19 @@
 # Updates
 
+## 2026-11-09 — cx (the code-reading tool) tested before building: it doesn't pay; plans written, nothing built
+Sal liked cx from the evaluation and asked for a plan plus an Opus crew plan. The lead
+replayed the idea on 14 days of transcripts first (118,129 tool calls, 27,492 searches).
+A hook that appends code to grep results loses in all 33 shapes tried (13,600 to 56,500
+added tokens per turn saved; a turn is worth about 3,000), printing small files whole
+loses at every size, and a perfect agent-chosen verb tops out at 2.1% of turns. The plan
+says stop, and specifies a model-in-the-loop trial with four pass thresholds if Sal wants
+to try anyway; the crew plan (three opus-high agents) starts only if that passes. Found on
+the way: subagents never get the one-hour prompt cache, so a tool call of 4.5 minutes or
+more makes the next turn re-write about 253k tokens (1,181 times, plus 499 late wake-ups:
+about $350 a week at list, 6.3% of spend). Plan: plans/2026-11-09-cx-plan.md; crew plan:
+plans/2026-11-09-cx-bosun.md; numbers: plans/2026-11-09-cx/measurements.txt. Three
+decisions are waiting on Sal.
+
 ## 2026-11-09 — bx evaluated a second time, blind, by a Fable crew: advice, no code changed
 Five Fable 5.2 agents redid the evaluation without seeing the Opus run; the lead compared
 the two afterwards. Same facts (9-64x leaner than four rivals, `js` 28% of calls,

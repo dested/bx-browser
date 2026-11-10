@@ -1,0 +1,165 @@
+cx plan: measurements, 2026-11-09. Aggregates only. Scripts: W:\junk\bx\eval2\lead\cx\
+
+== spike/replay.ts merge: 14 days of local transcripts ==
+files 687 threads 657 tool calls 118131 (read errors 0)
+searches 27492 | with locatable TS/JS hits 12185 44.3% | of those, hit lines still match the file 4619 37.9% | grep+sed in one command 9163
+search then read on the next turn: 6206 (same-turn pairs excluded: 191) | read target is TS/JS 64.2%
+  search had no TS/JS hits 2969 | not replayable (file changed since) 2510 | replayable 727
+  replayable: read file is one the search named 77.3% | read slice lines p50/p75/p90 41/73/116
+variant | next read inside a listed symbol | next read >=80% already printed | +chained reads | mean appended tokens per search that gets text | est. turns saved per 1,000 tool calls | appended tokens per turn saved | net (turn = 3,000 tokens)
+A symbols, 3 bodies / 120 lines | 68.1% | 8.1% | 1 | 607 | 2.3 | 27664 | -2196 of 267 turns
+B symbols, 5 bodies / 200 lines | 68.1% | 12.7% | 3 | 873 | 3.6 | 25139 | -3122 of 423 turns
+C symbols + windows, 5 / 200 lines | 68.1% | 18.6% | 3 | 1119 | 5.2 | 22193 | -3931 of 614 turns
+D no parser: +-20-line windows, 200 lines | 0.0% | 35.8% | 0 | 1304 | 9.8 | 13614 | -4096 of 1158 turns
+E symbols + windows, 8 / 400 lines | 68.1% | 23.1% | 3 | 1536 | 6.4 | 24579 | -5477 of 761 turns
+
+what follows a search that had TS/JS hits: search 29.0% | read 26.6% | other tool 20.6% | mixed 18.3% | edit 3.3% | same turn 2.1% | end 0.0%
+symbols hit per verified search: 1: 23.7% | 2: 15.1% | 3: 13.0% | 4: 8.9% | 5: 8.1% | 6-10: 18.0% | 11+: 13.1%
+
+selective policies (S<max symbols>x<max total lines> = whole symbols; W<max hit lines>x<window> = lines around hits)
+policy | fires on % of searches with hits | mean appended tokens | next-turn read already printed | a read within 3 calls already printed | appended tokens per turn saved | net turns per 1,000 searches with hits
+S1x40 | 16.6% | 193 | 5 (0.7%) | 5 (0.7%) | 29536 | -9.6 (saves 1.1, costs 10.7)
+S1x80 | 19.3% | 269 | 6 (0.7%) | 6 (0.7%) | 39889 | -16.0 (saves 1.3, costs 17.3)
+S1x120 | 20.7% | 327 | 10 (1.0%) | 11 (1.2%) | 28374 | -20.1 (saves 2.4, costs 22.5)
+S1x200 | 21.9% | 427 | 15 (1.5%) | 17 (1.7%) | 25399 | -27.5 (saves 3.7, costs 31.2)
+S2x40 | 24.9% | 230 | 6 (0.5%) | 6 (0.5%) | 44060 | -17.8 (saves 1.3, costs 19.1)
+S2x80 | 30.2% | 318 | 14 (1.0%) | 14 (1.0%) | 31640 | -28.9 (saves 3.0, costs 32.0)
+S2x120 | 32.8% | 387 | 24 (1.6%) | 26 (1.7%) | 22555 | -36.7 (saves 5.6, costs 42.3)
+S2x200 | 35.2% | 499 | 34 (2.1%) | 37 (2.3%) | 21934 | -50.6 (saves 8.0, costs 58.6)
+S3x40 | 29.8% | 254 | 7 (0.5%) | 7 (0.5%) | 50044 | -23.8 (saves 1.5, costs 25.3)
+S3x80 | 38.1% | 357 | 17 (1.0%) | 17 (1.0%) | 36960 | -41.7 (saves 3.7, costs 45.3)
+S3x120 | 41.8% | 430 | 29 (1.5%) | 31 (1.6%) | 26843 | -53.3 (saves 6.7, costs 60.1)
+S3x200 | 45.9% | 563 | 46 (2.2%) | 49 (2.3%) | 24353 | -75.5 (saves 10.6, costs 86.1)
+S5x40 | 31.8% | 269 | 7 (0.5%) | 7 (0.5%) | 56523 | -27.0 (saves 1.5, costs 28.6)
+S5x80 | 45.9% | 403 | 25 (1.2%) | 25 (1.2%) | 34179 | -56.3 (saves 5.4, costs 61.7)
+S5x120 | 52.2% | 497 | 39 (1.6%) | 41 (1.7%) | 29224 | -77.6 (saves 8.9, costs 86.5)
+S5x200 | 58.5% | 644 | 61 (2.3%) | 64 (2.4%) | 27160 | -111.6 (saves 13.9, costs 125.4)
+W1x10 | 17.6% | 321 | 16 (2.0%) | 17 (2.1%) | 15331 | -15.1 (saves 3.7, costs 18.8)
+W1x20 | 17.6% | 519 | 30 (3.7%) | 31 (3.8%) | 13599 | -23.7 (saves 6.7, costs 30.4)
+W1x30 | 17.6% | 698 | 38 (4.7%) | 41 (5.0%) | 13831 | -32.0 (saves 8.9, costs 40.9)
+W2x10 | 28.5% | 404 | 25 (1.9%) | 27 (2.0%) | 19704 | -32.5 (saves 5.8, costs 38.4)
+W2x20 | 28.5% | 639 | 45 (3.4%) | 49 (3.7%) | 17192 | -50.2 (saves 10.6, costs 60.8)
+W2x30 | 28.5% | 851 | 62 (4.7%) | 70 (5.3%) | 16025 | -65.8 (saves 15.2, costs 80.9)
+W3x10 | 38.6% | 495 | 43 (2.4%) | 45 (2.5%) | 19609 | -53.9 (saves 9.7, costs 63.7)
+W3x20 | 38.6% | 773 | 84 (4.7%) | 88 (4.9%) | 15662 | -80.4 (saves 19.1, costs 99.5)
+W3x30 | 38.6% | 1018 | 110 (6.2%) | 120 (6.7%) | 15120 | -105.0 (saves 26.0, costs 130.9)
+W5x10 | 53.0% | 631 | 70 (2.9%) | 73 (3.0%) | 21167 | -95.7 (saves 15.8, costs 111.5)
+W5x20 | 53.0% | 970 | 137 (5.6%) | 144 (5.9%) | 16502 | -140.3 (saves 31.2, costs 171.5)
+W5x30 | 53.0% | 1265 | 173 (7.1%) | 188 (7.7%) | 16482 | -182.9 (saves 40.7, costs 223.6)
+
+reads of one file: 12966 | of those, a return to a file this thread already read (since the last compaction): 2744 21.2% | before the thread edited that file: 2564 19.8%
+file length (lines) | first read was a slice: files, share revisited, later read turns per file, share of the file read by the end | first read was the whole file: files, later read turns per file | extra tokens to print the whole file up front | net turns per 100 files if a slice became the whole file (using the whole-file rate as the floor)
+<=50 | 284, 6.3%, 0.08, 42.9% | 1950, 0.18 | 489 | -26 (saves -10, costs 16)
+<=100 | 757, 8.6%, 0.11, 42.9% | 727, 0.03 | 708 | -16 (saves 7, costs 24)
+<=150 | 1002, 10.6%, 0.12, 39.8% | 369, 0.06 | 1213 | -34 (saves 7, costs 40)
+<=200 | 781, 11.9%, 0.14, 35.5% | 275, 0.07 | 1777 | -52 (saves 7, costs 59)
+<=300 | 1254, 15.3%, 0.17, 32.1% | 349, 0.07 | 2495 | -74 (saves 10, costs 83)
+<=400 | 949, 20.1%, 0.24, 26.8% | 210, 0.17 | 4633 | -147 (saves 7, costs 154)
+<=600 | 1084, 21.3%, 0.27, 22.9% | 175, 0.20 | 5293 | -170 (saves 7, costs 176)
+<=1000 | 924, 28.8%, 0.40, 17.1% | 111, 0.17 | 7449 | -225 (saves 23, costs 248)
+<=1000+ | 983, 31.5%, 0.60, 5.2% | 34, 0.18 | 31003 | -991 (saves 42, costs 1033)
+
+== pairs.ts: grep-then-read pairs in the 39-day database ==
+grep->read adjacent pairs 24682
+  read is a sed slice 20739 84.0% | cat/head/tail 2876 11.7% | other 1067
+  read target is a TS/JS file 18700 75.8%
+  read target's filename appears in the grep command or the first/last 300 chars of its output 17619 71.4% (lower bound: output heads are truncated)
+  slice length after a grep, lines p50/p75/p90 41 71 119
+all sed slices 50029 on TS/JS 41006 82.0% lines p50/p75/p90 50 80 140
+
+== spike/parse.ts: oxc-parser speed ==
+/w/code/bx/src files 37 MB 0.54 top-level nodes 902 parse errors 0 total ms 42 per file p50/p95/max ms 0.16 1.36 2.62
+/w/code/sal-board files 86 MB 0.93 top-level nodes 1466 parse errors 0 total ms 55 per file p50/p95/max ms 0.04 0.46 5.95
+
+== ctx.ts: spend by context size (39-day database, list price) ==
+turns 441512 cost 30885 | tokens M: cache read 89890 cache write 1656 (1h part 311) input 1 output 201
+
+context bucket | turns | share of turns | cost $ | share of cost | mean $/turn
+1 <50k | 9564 | 2.2% | 115 | 0.4% | 0.012
+2 50-100k | 36383 | 8.2% | 2243 | 7.3% | 0.062
+3 100-200k | 169043 | 38.3% | 9377 | 30.4% | 0.055
+4 200-400k | 217489 | 49.3% | 17744 | 57.5% | 0.082
+5 400k+ | 9033 | 2.0% | 1406 | 4.6% | 0.156
+
+main vs subagent | turns | cost | mean context k | p50-ish mean $/turn
+main | 103180 | 8238 | 206 | 0.080
+subagent | 338332 | 22647 | 208 | 0.067
+
+threads (session or subagent): 3381
+turns that re-wrote over half of a >50k context (cache miss or first turn after a gap): 6247 | tokens re-written M: 766 of 1656 | cost of those turns $ 4247
+first turn of each thread: n 3381 | mean context k 42.4 | tokens written M 99
+
+shell read/search/list calls by the context size of their turn | calls | share | mean context k
+1 <50k | 504 | | 43
+2 50-100k | 18979 | | 81
+3 100-200k | 72040 | | 149
+4 200-400k | 71234 | | 266
+5 400k+ | 2199 | | 480
+
+== miss.ts: turns that re-wrote over half of a >50k context ==
+who | kind | gap since the thread's previous turn | turns | tokens re-written M (1h-TTL part) | cost of those turns $ | mean context k | est. avoidable $ (write minus read price, Opus 5.5 5-min rate)
+main | 0 first turn | - | 366 | 15 (15) | 128 | 67 | -
+main | 1 after a compaction | a <5 min | 406 | 28 (28) | 227 | 99 | -
+main | 1 after a compaction | b 5-60 min | 22 | 2 (2) | 13 | 101 | -
+main | 1 after a compaction | c 1-6 h | 56 | 3 (3) | 29 | 90 | -
+main | 1 after a compaction | d >6 h | 49 | 3 (3) | 26 | 90 | -
+main | 2 same conversation | a <5 min | 96 | 9 (9) | 75 | 123 | 45
+main | 2 same conversation | b 5-60 min | 18 | 3 (3) | 22 | 173 | 13
+main | 2 same conversation | c 1-6 h | 247 | 39 (39) | 323 | 186 | 187
+main | 2 same conversation | d >6 h | 136 | 24 (24) | 200 | 207 | 117
+subagent | 0 first turn | - | 1015 | 44 (0) | 220 | 60 | -
+subagent | 1 after a compaction | a <5 min | 1596 | 96 (0) | 493 | 84 | -
+subagent | 1 after a compaction | b 5-60 min | 35 | 2 (0) | 13 | 94 | -
+subagent | 1 after a compaction | c 1-6 h | 3 | 0 (0) | 1 | 103 | -
+subagent | 2 same conversation | a <5 min | 342 | 64 (0) | 318 | 212 | 308
+subagent | 2 same conversation | b 5-60 min | 1703 | 396 (0) | 1976 | 253 | 1901
+subagent | 2 same conversation | c 1-6 h | 122 | 28 (0) | 139 | 243 | 135
+subagent | 2 same conversation | d >6 h | 35 | 9 (0) | 44 | 266 | 42
+avoidable in principle (same conversation, cache lost): 2747 $ over 5.57 weeks = 493 $/wk
+all turns with a previous turn: 438131 | preceded by a 5-60 min gap: 4508 | by a gap over 1 h: 661
+model claude-opus-5-5 turns 425908 cache-write M 1592 of which 1h TTL 302
+model claude-sonnet-5-5 turns 8319 cache-write M 35 of which 1h TTL 5
+model claude-haiku-4-5-20251001 turns 3328 cache-write M 9 of which 1h TTL 0
+model claude-haiku-5-5 turns 2854 cache-write M 18 of which 1h TTL 2
+
+== gaps.ts: what preceded a subagent cache loss after a 5-60 min gap ==
+subagent turns that lost the cache after a 5-60 min gap, by what came before | turns | tokens re-written M | cost $ | mean gap min
+previous tool call ran 4.5 min or longer | 1181 | 285 | 1413 | 8.3
+previous turn made no tool call (agent had stopped; woken by a message) | 499 | 106 | 538 | 19.9
+short tool call, then idle (waiting on something outside the turn) | 15 | 4 | 18 | 11.2
+previous turn sent a message, then idle | 8 | 2 | 7 | 20.3
+
+long previous calls by kind:
+ Bash / search | 292 | mean 8.7 min
+ Bash / run-script | 226 | mean 8.1 min
+ Bash / fs-read | 123 | mean 8.9 min
+ Bash / inline-script | 70 | mean 7.5 min
+ Bash / bx | 68 | mean 6.8 min
+ Bash / other | 63 | mean 8.0 min
+ Bash / git | 36 | mean 7.3 min
+ Bash / fs-mutate | 31 | mean 8.0 min
+ Bash / heredoc-write | 28 | mean 8.1 min
+ Bash / pkg-script | 27 | mean 7.2 min
+ Bash / proc | 27 | mean 8.7 min
+ Bash / sed-edit | 26 | mean 7.0 min
+
+short-then-idle previous calls by tool:
+ Write | 8
+ Bash | 7
+ SubagentHandback | 5
+ SendMessage | 3
+
+subagent tool calls that ran 4.5 min or longer: 1507
+
+== gaps2.ts ==
+long calls before a cache loss: {"n":1186,"has_sleep":607,"has_loop":488,"any_wait":712,"at_cap":418,"m45_67":354,"m67_97":414,"build":11,"tests":176,"render":49}
+all subagent calls >= 4.5 min: {"n":1507,"waits":744}
+main-thread calls >= 4.5 min: 400
+week 2026-39: subagent cache-write M 267 (1h: 0) | main 31 (1h: 31)
+week 2026-40: subagent cache-write M 277 (1h: 0) | main 78 (1h: 78)
+week 2026-41: subagent cache-write M 91 (1h: 0) | main 31 (1h: 31)
+week 2026-42: subagent cache-write M 302 (1h: 0) | main 66 (1h: 66)
+week 2026-43: subagent cache-write M 312 (1h: 0) | main 63 (1h: 63)
+week 2026-44: subagent cache-write M 95 (1h: 0) | main 42 (1h: 42)
+
+== hooktest: one headless session; the PostToolUse hook's additionalContext was quoted back by the model; payload keys: session_id, transcript_path, cwd, prompt_id, permission_mode, effort, hook_event_name, tool_name, tool_input, tool_response{stdout,stderr,interrupted,isImage,noOutputExpected}, tool_use_id, duration_ms ==
