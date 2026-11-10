@@ -1,5 +1,13 @@
 # Updates
 
+## 2026-11-09 — cx stopped at the gate; the subagent wait cap went into the Claude setup instead
+Sal: "do all 3" (the three picks in the cx plan). cx gets no trial and no crew: the plan
+is marked done and the crew plan abandoned. The finding that did pay, cold subagent
+caches, was built as a four-minute cap on a subagent's foreground shell calls in
+`agent-guard` (G:\code\sals-powershell-setup, not this repo). The trim of the global
+instructions is tracked there too: G:\code\sals-powershell-setup\plans\2026-11-09-global-instructions.md.
+Touched: plans/2026-11-09-cx-plan.md, plans/2026-11-09-cx-bosun.md (status lines only)
+
 ## 2026-11-09 — cx (the code-reading tool) tested before building: it doesn't pay; plans written, nothing built
 Sal liked cx from the evaluation and asked for a plan plus an Opus crew plan. The lead
 replayed the idea on 14 days of transcripts first (118,129 tool calls, 27,492 searches).
