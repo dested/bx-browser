@@ -1,5 +1,19 @@
 # Updates
 
+## 2026-11-09 — bx evaluated a second time, blind, by a Fable crew: advice, no code changed
+Five Fable 5.2 agents redid the evaluation without seeing the Opus run; the lead compared
+the two afterwards. Same facts (9-64x leaner than four rivals, `js` 28% of calls,
+`bx agent` 0.14%), different unit: a model turn costs about 6 cents and 18 s whatever bx
+prints, so the wins are turns removed, not tokens. Twelve places where bx's output is
+wrong or blind (unscoped console/net, silent confirm cancel, green check on a 404, text
+cut with no continuation, stale `pricing.ts`), about 6,000 turns in four weeks from five
+causes, and code reading through the shell as the next tool's target (35.5% of spend).
+Report: plans/2026-11-09-bx-evaluation-fable-report.md; evidence and memos:
+plans/2026-11-09-bx-eval-fable/; page: plans/artifacts/bx-evaluation-fable.html
+(https://claude.ai/artifact/JYQVa2MifpoxNj7mW8SqgH). Eight decisions are waiting on Sal;
+they replace the first run's seven.
+Touched: plans/ only
+
 ## 2026-11-09 — bx evaluated: advice, no code changed
 Five Opus research agents plus a Fable lead measured bx against four rivals, mined
 1,759 transcripts and 1.18M daemon log lines, and surveyed the field. bx's first look is

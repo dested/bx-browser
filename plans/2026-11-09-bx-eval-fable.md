@@ -5,7 +5,7 @@
 - **Type:** plan (bosun research run)
 - **What:** a second, independent evaluation of bx by five Fable 5.2 agents that have not seen the first run's report; the lead compares the two afterwards
 
-Status: active (2026-11-09). Lead: Fable 5.2. Agents: field, usage, sinks, bench, kin (all `fable-high`). Board: #677 (first run: #675)
+Status: done (2026-11-09). Lead: Fable 5.2. Agents: field, usage, sinks, bench, kin (all `fable-high`). Board: #677 (first run: #675)
 
 Sal, 2026-11-09 (verbatim, abridged only by cutting):
 - "I need you to evaluate this framework, see how to make improvements, what else you would do to it to make it better. Think outside the box. What other tools like this could we build?"
@@ -204,22 +204,28 @@ Agents own nothing inside the repo. A file nobody owns: read-only.
 2. (2026-11-09, lead) **Delivery truncates long final messages.** Send the memo as several SendMessage calls to `main`, each under 90 lines, labelled `<name> part k/N`. Part 1 is the ranked table. Later parts: evidence, then "Not measured", "Background jobs" (pids and ports, all stopped), "Scripts and data" (absolute paths). Keep the whole memo under about 250 lines; cut prose before numbers. Then end with a one-line final message: `ready <name>: N parts sent`. Applies to: all.
 3. (2026-11-09, lead) Time cap 20:20 MST: send the memo with what you have, and list the rest under "Not measured". Applies to: all.
 
-## Ledger (lead, updated 2026-11-09 19:02)
+## Ledger (lead, closed 2026-11-09)
 
 Board: #677 · Last pushed: 4298970 (origin/main; local main is 1 docs commit ahead) · Gate: n/a (docs only)
 
 | Agent | Model | Owns | Item now | Last sha / artifact | Status |
 | --- | --- | --- | --- | --- | --- |
-| field | fable-high | /w/junk/bx/eval2/field/ | landscape research | | working since 18:55 |
-| usage | fable-high | /w/junk/bx/eval2/usage/ | log + transcript mining | | working since 18:55 |
-| sinks | fable-high | /w/junk/bx/eval2/sinks/ | cross-project sinks | | working since 18:55 |
-| bench | fable-high | /w/junk/bx/eval2/bench/, port 7392 | head-to-head | | working since 18:55 |
-| kin | fable-high | /w/junk/bx/eval2/kin/ | prior art, adjacent tools | | working since 18:55 |
+| field | fable-high | /w/junk/bx/eval2/field/ | done | memo, 5 parts | stopped |
+| usage | fable-high | /w/junk/bx/eval2/usage/ | done | memo, 4 parts | stopped 19:25 |
+| sinks | fable-high | /w/junk/bx/eval2/sinks/ | done | memo, 4 parts | stopped 19:38 |
+| bench | fable-high | /w/junk/bx/eval2/bench/, port 7392 | done | memo, 4 parts | stopped 19:25 |
+| kin | fable-high | /w/junk/bx/eval2/kin/ | done | memo, 4 parts | stopped |
 
-Background jobs: none yet
-Waiting on Sal: nothing
+Background jobs: none (bench: port 7392 free, no `eval2-bench` run files, checked 19:24)
+Waiting on Sal: the eight decisions in section 8 of the report
 Escalations: none
-Next: wait for memos (due 20:20). Stall check at 19:25: newest file per agent under /w/junk/bx/eval2/. Lead measurements are saved in /w/junk/bx/eval2/lead/notes.md (Linux-native bx, call paths, WebGL, context pool).
+Next: nothing. Report `plans/2026-11-09-bx-evaluation-fable-report.md`, evidence `plans/2026-11-09-bx-eval-fable/evidence.md`, page `plans/artifacts/bx-evaluation-fable.html` (https://claude.ai/artifact/JYQVa2MifpoxNj7mW8SqgH, checked at 1280 px and 390 px before publishing). All five agents stopped; no background jobs; nothing pushed. Waiting on Sal: the eight decisions in the report.
 
 ## Memo log (lead)
+
+- 19:2x kin: memo complete, 4 parts. Spot-checked by the lead: the installed-plugins list, the missing TS language server on PATH, repo stats in `W:\junk\bx\eval2\kin\tools-meta.tsv`, the LSP passage in its saved tools reference. No background jobs. It reports opening none of the barred files.
+- 19:1x field: memo complete, 5 parts; stopped. Spot-checked by the lead: `decisions.md:305` and `:325`, the channel-attach resolver in `node_modules/playwright-core/lib/coreBundle.js:42696`, `src/flows/api.ts:187`, 50 rows in `W:\junk\bx\eval2\field\sources.tsv`, and the Webwright page re-fetched (86.7% / $2.37 / 26.3 steps; 84.7% / $6.09; Odysseys 60.1% against base GPT-5.4 33.5%). One overstatement: the page calls the 33.5% run "base GPT-5.4", not explicitly a screenshot agent. No background jobs. It reports opening none of the barred files.
+- 19:25 usage: memo complete, 4 parts; stopped. Re-run by the lead: `python3 /w/junk/bx/eval2/usage/a_cost.py` reproduces its era table (14,270 bx turns since 10-12, 223k mean prompt, 17.8 s mean turn gap). **Its dollars are wrong and are not to be quoted**: it priced with `W:\code\bx\src\agent\pricing.ts` (cache read 0.1x input for every model, 5-minute cache writes). The published table (read 2026-11-09) bills Opus 5.5 and Sonnet 5.5 cache reads at 0.05x and Fable 5.1/5.2 at 0.025x. Re-priced per model by `W:\junk\bx\eval2\lead\scripts\recost.py`: a bx turn since 10-12 is $0.061 to $0.068 at list (5-minute to 1-hour cache writes), not $0.105; the 14,270 bx turns are $870 to $964, not $1,499; cache reads are 65% of that, output 9%. Every dollar figure in its waste table scales by about 0.62. Turn counts, prompt sizes and wall time are unaffected. Side finding: `pricing.ts` itself is stale, so `bx agent`'s `est=$` and budget cap overstate cache reads 2x on Opus and Sonnet. Blind note: its `find` inventory wrote the barred file paths into a listing before filtering; it reports never opening them. No daemons or ports.
+- 19:25 bench: memo complete, 4 parts (part 4 corrects two numbers in parts 1 and 2); stopped. Spot-checked by the lead: `W:\junk\bx\eval2\bench\data\summary.tsv` matches Tables 1 and 2; `probe-bx-misc.txt` (green check and exit 0 on a 404; exit 3 with raw ANSI on a refused connection); `probe-bx-favicon-tabs.txt` (delta says tab 2, `bx tab 2` fails, `bx tabs` shows index 1); `t4-coverage.json` (bx 8,014 of 111,747 chars, 3 of 40 probes); the T6 console file (30 lines, earliest stamps from earlier pages); `src/protocol.ts:112`, `src/argv/format.ts:28`, `src/daemon/observe.ts:303,323`. Port 7392 free, no bench processes, no `eval2-bench` run files. Its raw T5 outputs hold this machine's public IP (httpbin echoes it): never publish them. Trial leftovers `W:\junk\bx\eval2\bench\out\` remain (the hook denied its delete).
+- 19:38 sinks: memo complete, 4 parts (part 4 corrects three figures in parts 2 and 3); stopped. Spot-checked by the lead: `W:\junk\bx\eval2\sinks\tables.txt` T0_cost and T1 match the memo (441,512 turns, $30,551 on Opus 5.5 of $30,885; cache reads $17,721, writes $8,867, output $3,959); `sinks.db` holds 483,468 calls. Its prices are right for Opus 5.5 and Sonnet 5.5 (cache reads $0.20 and $0.10). Lead queries on its database: 90.2% of tool-using turns make exactly one tool call (mean 1.143); Bash calls average 3.8 to 6.2 shell segments, so agents batch inside one Bash call, not across calls. The Sonnet 5, Haiku 4.5 and Fable 5.1 turns it flagged all date from 2026-10-01 to 10-10; none since. No background jobs. `W:\junk\bx\eval2\sinks\sinks.db` (982 MB) holds command text from private transcripts: delete once Sal has read the report. Blind note: it listed the plan file's headings once to find its section.
 

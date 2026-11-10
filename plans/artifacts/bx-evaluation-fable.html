@@ -1,0 +1,726 @@
+<title>bx evaluation</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    color-scheme: light;
+    --paper: #f4f1ea; --card: #fffdf8; --ink: #17160f; --ink2: #55524a; --muted: #8a867a;
+    --line: #e0dbcf; --line2: #cfc9ba; --gray: #c4bfb1;
+    --bx: #1f5fbf; --bx-soft: #e1eaf8; --cost: #c8401f; --cost-soft: #f9e6dd;
+    --ok: #1d6b3a; --ok-soft: #e2efe5; --term: #1c1b17; --term-ink: #ebe7db; --term-dim: #a39e8f;
+    --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.5 var(--sans);
+    padding: 0 max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
+    -webkit-text-size-adjust: 100%;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: clamp(38px, 6.2vw, 70px); line-height: 1.02; letter-spacing: -0.025em; font-weight: 600; }
+  h1 span { color: var(--cost); }
+  h2 { font-size: clamp(25px, 3.3vw, 38px); line-height: 1.12; letter-spacing: -0.018em; font-weight: 600; max-width: 27ch; }
+  h3 { font-size: 16px; line-height: 1.3; font-weight: 600; }
+  code, .mono { font-family: var(--mono); font-size: 0.9em; }
+  code { background: rgba(23, 22, 15, 0.06); padding: 1px 5px; border-radius: 4px; white-space: nowrap; }
+  a { color: var(--bx); text-underline-offset: 3px; }
+  section { padding: clamp(44px, 7vw, 84px) 0; border-top: 1px solid var(--line); }
+  .lede { font-size: clamp(18px, 1.9vw, 22px); line-height: 1.42; color: var(--ink2); max-width: 58ch; }
+
+  /* hero */
+  .hero { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: clamp(28px, 4vw, 56px); padding: clamp(36px, 6vw, 72px) 0 clamp(40px, 6vw, 72px); align-items: start; }
+  .hero .lede { margin-top: 22px; color: var(--ink); }
+  .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 30px; }
+  .tile { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px 15px; }
+  .tile b { display: block; font-size: clamp(31px, 4vw, 48px); line-height: 1.05; letter-spacing: -0.02em; font-weight: 600; white-space: nowrap; }
+  .tile span { display: block; margin-top: 7px; font-size: 14.5px; line-height: 1.35; color: var(--ink2); }
+  .tile.bx b { color: var(--bx); } .tile.cost b { color: var(--cost); }
+  .need { background: var(--ink); color: #f7f4ec; border-radius: 16px; padding: 24px 24px 20px; }
+  .need h2 { font-size: 23px; letter-spacing: -0.01em; max-width: none; }
+  .need ol { list-style: none; margin: 16px 0 0; padding: 0; counter-reset: n; }
+  .need li { counter-increment: n; display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 2px 10px; padding: 13px 0; border-top: 1px solid rgba(247, 244, 236, 0.16); font-size: 15.5px; line-height: 1.38; }
+  .need li::before { content: counter(n); font-family: var(--mono); font-size: 13px; color: #a8a393; padding-top: 2px; }
+  .need li code { background: rgba(247, 244, 236, 0.13); }
+  .pick { grid-column: 2; justify-self: start; margin-top: 6px; font-size: 13px; font-weight: 500; padding: 2px 9px; border-radius: 999px; background: #d9efdd; color: #124a27; }
+  .need a { display: inline-block; margin-top: 12px; color: #f7f4ec; font-size: 14.5px; }
+
+  /* turn bar */
+  .turn { margin-top: 34px; }
+  .turnbar { position: relative; height: 62px; background: var(--gray); border-radius: 6px 0 0 6px; display: flex; align-items: center; padding: 0 16px; font-size: 15px; font-weight: 500; }
+  .turnbar i { position: absolute; right: 0; top: -10px; bottom: -10px; width: 3px; background: var(--bx); border-radius: 2px; }
+  .turnnote { display: flex; justify-content: flex-end; margin-top: 14px; font-size: 15px; color: var(--bx); font-weight: 500; text-align: right; }
+  .equals { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 16px; align-items: stretch; margin-top: 36px; }
+  .eq { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+  .eq b { display: block; font-size: clamp(26px, 3.2vw, 38px); line-height: 1.1; letter-spacing: -0.02em; font-weight: 600; }
+  .eq span { display: block; margin-top: 6px; font-size: 14.5px; color: var(--ink2); }
+  .eqsign { align-self: center; font-size: 34px; color: var(--muted); font-weight: 400; }
+  .so { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 28px; margin-top: 30px; padding: 0; list-style: none; }
+  .so li { font-size: 15.5px; line-height: 1.42; padding-top: 12px; border-top: 2px solid var(--ink); }
+
+  /* ranked bars */
+  .bars { margin-top: 32px; display: grid; gap: 0; }
+  .row { display: grid; grid-template-columns: minmax(0, 250px) minmax(0, 1fr) minmax(0, 290px); gap: 6px 22px; align-items: center; padding: 13px 0; border-top: 1px solid var(--line); }
+  .row:last-child { border-bottom: 1px solid var(--line); }
+  .row .name { font-size: 15.5px; line-height: 1.3; font-weight: 500; }
+  .track { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .bar { height: 14px; border-radius: 0 4px 4px 0; background: var(--gray); flex: 0 0 auto; min-width: 3px; width: calc(var(--w) * 1%); }
+  .bar.cost { background: var(--cost); } .bar.bx { background: var(--bx); }
+  .val { font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .val em { font-style: normal; color: var(--muted); margin-left: 4px; }
+  .fix { font-size: 14.5px; line-height: 1.4; color: var(--ink2); padding-left: 20px; text-indent: -20px; }
+  .fix::before { content: "→"; color: var(--muted); display: inline-block; width: 20px; text-indent: 0; }
+  .fix code { white-space: normal; }
+  .bars.two .row { grid-template-columns: minmax(0, 250px) minmax(0, 1fr); }
+  .aside { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 22px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 18px; font-size: 14px; color: var(--ink2); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 7px; }
+
+  /* terminal cards */
+  .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 32px; }
+  .tcard { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; }
+  .tcard h3 { padding: 16px 18px 12px; }
+  .term { background: var(--term); color: var(--term-ink); font: 13.5px/1.55 var(--mono); padding: 14px 18px; white-space: pre-wrap; overflow-wrap: anywhere; flex: 1; }
+  .term .d { color: var(--term-dim); } .term .g { color: #7fd69a; }
+  .truth { padding: 12px 18px 14px; font-size: 15px; line-height: 1.38; background: var(--cost-soft); color: #6b1f0c; font-weight: 500; }
+  .split { display: flex; gap: 2px; height: 22px; margin: 4px 18px 0; }
+  .split i { display: block; border-radius: 3px; }
+  .splitkey { display: flex; justify-content: space-between; gap: 12px; margin: 8px 18px 16px; font-size: 14px; color: var(--ink2); }
+  .splitkey b { font-weight: 600; color: var(--ink); }
+
+  /* order */
+  .order { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 32px; }
+  .col { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px 20px 10px; position: relative; }
+  .col h3 { font-size: 22px; letter-spacing: -0.01em; display: flex; align-items: baseline; gap: 10px; }
+  .col h3 small { font: 500 13px var(--mono); color: var(--muted); }
+  .col ul { list-style: none; padding: 0; margin: 14px 0 0; }
+  .col li { padding: 10px 0; border-top: 1px solid var(--line); font-size: 15px; line-height: 1.36; }
+  .col li small { display: block; color: var(--ink2); font-size: 13.5px; margin-top: 2px; }
+  .measure { margin-top: 14px; background: var(--bx-soft); border-radius: 12px; padding: 14px 20px; font-size: 15.5px; line-height: 1.4; color: #153e7c; font-weight: 500; }
+
+  /* next tools */
+  .next { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: clamp(24px, 4vw, 52px); margin-top: 32px; align-items: start; }
+  .verdicts { display: grid; gap: 16px; }
+  .verdicts h3 { font-size: 16px; font-weight: 600; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chips span { font-size: 14.5px; line-height: 1.3; padding: 5px 11px; border-radius: 8px; background: var(--card); border: 1px solid var(--line2); }
+  .chips.no span { background: transparent; color: var(--ink2); text-decoration: line-through; text-decoration-color: var(--cost); }
+
+  /* compare */
+  .cmp { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(24px, 4vw, 52px); margin-top: 32px; align-items: start; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; line-height: 1.38; }
+  th, td { text-align: left; padding: 10px 12px 10px 0; border-top: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 500; color: var(--ink2); font-size: 13.5px; border-top: 0; padding-bottom: 8px; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; padding-right: 0; padding-left: 12px; }
+  td.fable { color: var(--bx); font-weight: 600; }
+  .crew { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 26px; }
+  .crew .tile b { font-size: clamp(22px, 2.6vw, 30px); }
+  .crew .tile b i { font-style: normal; color: var(--muted); font-weight: 400; margin: 0 6px; }
+  .crew .tile b u { text-decoration: none; color: var(--bx); }
+
+  /* decisions */
+  .dec { margin-top: 28px; }
+  .dec td:first-child { font-family: var(--mono); font-size: 13px; color: var(--muted); width: 28px; }
+  .dec .p { display: inline-block; font-size: 13.5px; font-weight: 500; padding: 2px 10px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); white-space: nowrap; }
+  .dec td:last-child { width: 1%; }
+
+  /* depth */
+  details { border-top: 1px solid var(--line); }
+  details:last-of-type { border-bottom: 1px solid var(--line); }
+  summary { cursor: pointer; padding: 16px 0; font-size: 17px; font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 16px; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; font: 400 22px/1 var(--mono); color: var(--muted); }
+  details[open] summary::after { content: "–"; }
+  details .body { padding: 0 0 22px; font-size: 15.5px; }
+  details .body ul { margin: 0; padding-left: 20px; } details .body li { margin: 6px 0; }
+  .scroll { overflow-x: auto; }
+  .paths { font: 13.5px/1.7 var(--mono); overflow-wrap: anywhere; }
+  .report { font-size: 15.5px; line-height: 1.55; }
+  .report h1 { font-size: 26px; letter-spacing: -0.01em; line-height: 1.2; margin: 6px 0 14px; }
+  .report h2 { font-size: 21px; max-width: none; margin: 30px 0 10px; letter-spacing: -0.01em; }
+  .report p, .report ul, .report ol { margin: 10px 0; } .report li { margin: 4px 0; }
+  .report table { font-size: 14px; margin: 12px 0; min-width: 640px; } .report code { white-space: normal; overflow-wrap: anywhere; }
+  .inner { margin-top: 0; padding-top: 6px; }
+  footer { padding: 26px 0 60px; font-size: 14px; color: var(--muted); }
+
+  #tip { position: fixed; z-index: 9; pointer-events: none; background: var(--ink); color: #f7f4ec; font-size: 13.5px; line-height: 1.35; padding: 7px 10px; border-radius: 8px; max-width: 260px; opacity: 0; transition: opacity 0.1s; }
+  [data-tip] { cursor: default; }
+
+  @media (max-width: 860px) {
+    .hero, .next, .cmp { grid-template-columns: minmax(0, 1fr); }
+    .row, .bars.two .row { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+    .cards, .order, .so, .aside { grid-template-columns: minmax(0, 1fr); }
+    .equals { grid-template-columns: minmax(0, 1fr); gap: 6px; } .eqsign { justify-self: center; line-height: 1; }
+    .dec td:last-child { width: auto; } .dec .p { white-space: normal; }
+    .stack, .stack tbody { display: block; }
+    .stack tr { display: grid; grid-template-columns: 30px minmax(0, 1fr); border-top: 1px solid var(--line); padding: 10px 0; }
+    .stack tr:has(th) { display: none; }
+    .stack td { border-top: 0; padding: 0; }
+    .stack td:nth-child(3) { grid-column: 2; margin-top: 6px; color: var(--ink2); }
+    .stack code { white-space: normal; overflow-wrap: anywhere; }
+    .crew { grid-template-columns: minmax(0, 1fr); }
+    .turnbar { font-size: 13.5px; padding: 0 12px; }
+    .bar { width: calc(var(--w) * 0.64%); }
+  }
+</style>
+
+<div class="wrap">
+
+<header class="hero">
+  <div>
+    <h1>bx wins on tokens<br><span>The cost is turns</span></h1>
+    <p class="lede">bx reads 9 to 64 times less than its rivals. But every call rides a model turn that costs about 6¢ and 18 seconds whatever bx prints, and bx's short answers are wrong in twelve places.</p>
+    <div class="tiles">
+      <div class="tile bx"><b>9–64×</b><span>fewer tokens than four rivals on a first look at twelve pages</span></div>
+      <div class="tile cost"><b>6¢ · 18 s</b><span>per model turn at list price, whatever the tool prints</span></div>
+      <div class="tile cost"><b>~6,000</b><span>turns in four weeks traced to five fixable causes</span></div>
+      <div class="tile cost"><b>12</b><span>bx answers that are wrong or blind</span></div>
+    </div>
+  </div>
+  <aside class="need">
+    <h2>I need four picks from you</h2>
+    <ol>
+      <li><span><code>console</code> and <code>net</code> show only the current page, and <code>open</code> fails on a 404</span><span class="pick">My pick: yes</span></li>
+      <li><span><code>open</code> keeps printing its element list. The Opus run said drop it</span><span class="pick">My pick: keep it</span></li>
+      <li><span>bx attaches to your signed-in Chrome</span><span class="pick">My pick: yes, opt-in, with an origin allowlist</span></li>
+      <li><span>For code reading: the TypeScript plugin and a coach hook first, <code>cx</code> only for what is left</span><span class="pick">My pick: yes</span></li>
+    </ol>
+    <a href="#decisions">All eight decisions</a>
+  </aside>
+</header>
+
+<section>
+  <h2>A turn re-reads 223,000 tokens and bx's reply is 112 of them</h2>
+  <div class="turn">
+    <div class="turnbar" data-tip="Mean prompt on a turn carrying a bx call since 2026-10-12. 99% of it is read from the cache.">223,000 tokens re-read on every turn<i></i></div>
+    <div class="turnnote">bx's reply: 112 tokens, 0.05% of the turn ↑</div>
+  </div>
+  <div class="equals">
+    <div class="eq"><b>1 turn</b><span>$0.061 to $0.068 at list price, and 17.8 seconds</span></div>
+    <div class="eqsign">=</div>
+    <div class="eq"><b>~3,000 tokens of tool output</b><span>written to the cache once, then re-read on about 63 later turns</span></div>
+  </div>
+  <ul class="so">
+    <li>Spend output where it saves the next call. Trimming bx further buys nothing.</li>
+    <li>Keep the caps, but every cut must say how much is left and how to get it.</li>
+    <li>Latency is not the lever: 49 minutes of <code>bx.exe</code> interop against 70 hours of turns.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Five causes account for about 6,000 turns in four weeks</h2>
+  <div class="bars">
+    <div class="row"><div class="name">A screenshot, then a turn to read it</div><div class="track" data-tip="2,961 screenshot turns were followed by a turn that only Reads the image. 14.6 hours."><div class="bar cost" style="--w:78"></div><span class="val">2,961</span></div><div class="fix">Read the image in the same turn. Works today, with no change to bx</div></div>
+    <div class="row"><div class="name">Failed calls</div><div class="track" data-tip="8.0% of bx turns carry a failed call. 63% of bx errors are retried."><div class="bar cost" style="--w:31"></div><span class="val">1,178</span></div><div class="fix">Errors that name the fix</div></div>
+    <div class="row"><div class="name">No viewport or device</div><div class="track" data-tip="786 shell calls launch their own Playwright or Puppeteer, 193 grep the help for viewport, 149 wrap the app in an iframe."><div class="bar cost" style="--w:25.8"></div><span class="val">979</span></div><div class="fix"><code>bx viewport 390x844 --touch</code></div></div>
+    <div class="row"><div class="name">Help reads for verbs that don't exist</div><div class="track" data-tip="Agents guessed goto, screenshot, shot, eval, type, close, viewport and resize."><div class="bar cost" style="--w:15.3"></div><span class="val">579</span></div><div class="fix">Accept the guessed verbs as aliases</div></div>
+    <div class="row"><div class="name"><code>bx: command not found</code> in WSL</div><div class="track" data-tip="137 calls in 43 sessions since 2026-10-14. Only bx.exe is on the PATH."><div class="bar cost" style="--w:9"></div><span class="val">341</span></div><div class="fix">A <code>bx</code> on the WSL PATH: 1.6 ms a call, not 76 ms</div></div>
+  </div>
+  <div class="aside">
+    <div class="tile cost"><b>7,314</b><span>bx turns also sit on a fixed sleep: 10.5 hours. Fix: <code>open --until</code></span></div>
+    <div class="tile"><b>0.14%</b><span>of calls are <code>bx agent</code>, which the skill calls the default</span></div>
+    <div class="tile"><b>42%</b><span>of <code>js</code> calls drive a hook the app invented. Fix: one app contract</span></div>
+  </div>
+</section>
+
+<section>
+  <h2>bx reads 9 to 64 times less than every rival</h2>
+  <div class="bars two">
+    <div class="row"><div class="name">bx</div><div class="track" data-tip="12 calls. Each rival needed 24."><div class="bar bx" style="--w:1.3"></div><span class="val">3,655 <em>tokens, 12 calls</em></span></div></div>
+    <div class="row"><div class="name">agent-browser</div><div class="track" data-tip="24 calls"><div class="bar" style="--w:12.1"></div><span class="val">34,272 <em>9×</em></span></div></div>
+    <div class="row"><div class="name">Chrome DevTools MCP</div><div class="track" data-tip="24 calls"><div class="bar" style="--w:56.1"></div><span class="val">159,322 <em>44×</em></span></div></div>
+    <div class="row"><div class="name">Playwright CLI</div><div class="track" data-tip="24 calls"><div class="bar" style="--w:78.6"></div><span class="val">223,267 <em>61×</em></span></div></div>
+    <div class="row"><div class="name">Playwright MCP</div><div class="track" data-tip="24 calls"><div class="bar" style="--w:82"></div><span class="val">232,861 <em>64×</em></span></div></div>
+  </div>
+  <div class="legend"><span>Tokens read to open and observe twelve pages, each tool as its own docs teach it</span></div>
+</section>
+
+<section>
+  <h2>Twelve short answers are wrong or blind</h2>
+  <div class="cards">
+    <div class="tcard">
+      <h3>A cancelled confirm reports success</h3>
+      <div class="term"><span class="d">$ bx click "Delete project"</span>
+<span class="g">✓</span> clicked "Delete project"
+<span class="d">exit 0</span></div>
+      <div class="truth">The page shows “kept”. bx dismissed the confirm and never said so.</div>
+    </div>
+    <div class="tcard">
+      <h3>A green check on a 404</h3>
+      <div class="term"><span class="d">$ bx open http://127.0.0.1:7392/nope.html</span>
+<span class="g">✓</span> (untitled) — http://127.0.0.1:7392/nope.html
+<span class="d">exit 0</span></div>
+      <div class="truth">HTTP 404. Playwright prints the status.</div>
+    </div>
+    <div class="tcard">
+      <h3>Console errors from other pages</h3>
+      <div class="term"><span class="d">$ bx console</span>
+[error] +94.8s TaskBox: simulated failure
+[error] +542.9s error-probe-1 {code: 42}</div>
+      <div class="split" data-tip="28 lines printed. 6 belong to the page under test, 22 to pages visited earlier."><i style="width:21.4%;background:var(--bx)"></i><i style="width:78.6%;background:var(--cost)"></i></div>
+      <div class="splitkey"><span><b>6</b> from this page</span><span><b>22</b> from earlier pages</span></div>
+    </div>
+    <div class="tcard">
+      <h3>7% of an article, returned as the article</h3>
+      <div class="term"><span class="d">$ bx text</span>
+Alan Turing
+164 languages
+<span class="d">  …</span>
+with fellow Shirburnians: Edwin Davi
+…(truncated)</div>
+      <div class="split" data-tip="8,014 of 111,747 characters. No size, no offset, no way to continue."><i style="width:7.2%;background:var(--bx)"></i><i style="width:92.8%;background:var(--gray)"></i></div>
+      <div class="splitkey"><span><b>8,014</b> characters returned</span><span><b>103,733</b> unreachable</span></div>
+    </div>
+  </div>
+  <details style="margin-top:26px">
+    <summary>All twelve, with the change for each</summary>
+    <div class="body">
+      <table class="stack">
+        <tr><th></th><th>Defect</th><th>Change</th></tr>
+        <tr><td>1</td><td><code>console</code> and <code>net --failed</code> are not scoped to the page: 79% and 80% stale</td><td>Default to “since the last navigation”; keep <code>--all</code></td></tr>
+        <tr><td>2</td><td>Console lines carry no source, and <code>net</code> can contradict them</td><td>Print the URL on the line</td></tr>
+        <tr><td>3</td><td>A native <code>confirm()</code> is cancelled and the click reports success</td><td>Report every dialog; <code>--accept</code>; <code>bx dialog accept|dismiss</code></td></tr>
+        <tr><td>4</td><td>An open dialog's title and warning are invisible to <code>els</code> and <code>text</code></td><td>Print the dialog's text with <code>dialog opened</code></td></tr>
+        <tr><td>5</td><td><code>open</code> prints a green check on HTTP 404</td><td>Print the status; exit non-zero at 400 and above</td></tr>
+        <tr><td>6</td><td><code>text</code> stops at 8,000 characters with no size and no way to continue</td><td><code>8,000 of 111,747</code>, <code>--from</code>, <code>--out</code></td></tr>
+        <tr><td>7</td><td><code>els --all</code> lists 107 of 226 and the hint says otherwise</td><td><code>--page</code>, <code>els --in</code>, a true hint</td></tr>
+        <tr><td>8</td><td>Four identical <code>button "Delete"</code> lines with no row</td><td><code>button "Delete" · row "Alpha"</code></td></tr>
+        <tr><td>9</td><td>A select shows neither its options nor its value</td><td>Print the value</td></tr>
+        <tr><td>10</td><td>The delta says <code>new tab 2</code>; <code>bx tab 2</code> says no such tab</td><td>One numbering</td></tr>
+        <tr><td>11</td><td><code>deadline 10000 ms exceeded</code> 107 times, 8 during a screenshot</td><td>Name <code>--deadline</code>; reproduce the screenshot case</td></tr>
+        <tr><td>12</td><td><code>bx agent</code> prices cache reads at twice the list rate</td><td>Per-model rates in <code>pricing.ts</code></td></tr>
+      </table>
+    </div>
+  </details>
+</section>
+
+<section>
+  <h2>Trust first, then turns, then reach</h2>
+  <div class="order">
+    <div class="col">
+      <h3>Trust <small>1</small></h3>
+      <ul>
+        <li>Scope <code>console</code> and <code>net</code> to the page</li>
+        <li>Report native dialogs, and accept them on request</li>
+        <li>Show the dialog's text and the HTTP status</li>
+        <li>Every cut says what is left and how to get it</li>
+        <li>Correct the price table in <code>bx agent</code></li>
+      </ul>
+    </div>
+    <div class="col">
+      <h3>Turns <small>2</small></h3>
+      <ul>
+        <li>A <code>bx</code> on the WSL PATH</li>
+        <li><code>bx viewport</code> and device emulation</li>
+        <li><code>open --until</code>, so nothing sleeps</li>
+        <li>Teach the same-turn screenshot read</li>
+        <li>Aliases, and errors that name the fix</li>
+      </ul>
+    </div>
+    <div class="col">
+      <h3>Reach <small>3</small></h3>
+      <ul>
+        <li>Attach to your signed-in Chrome</li>
+        <li>Sessions and saved logins<small>54 MB a session against 335 MB; a login restored in 224 ms</small></li>
+        <li>One app contract: <code>bx state</code>, <code>bx act</code></li>
+        <li>Script mode, <code>bx src</code>, <code>bx clock</code>, <code>bx check</code></li>
+      </ul>
+    </div>
+  </div>
+  <div class="measure">Measure each step in turns: a weekly friction report mined from transcripts, and <code>claude plugin eval</code> against a no-plugin baseline.</div>
+</section>
+
+<section>
+  <h2>The next tool is for reading code, not for browsing</h2>
+  <div class="next">
+    <div>
+      <div class="bars two" style="margin-top:0">
+        <div class="row"><div class="name">File reads through the shell</div><div class="track" data-tip="sed -n, cat, head, tail: 79,690 calls in 39 days"><div class="bar cost" style="--w:74"></div><span class="val">17.5%</span></div></div>
+        <div class="row"><div class="name">Search through the shell</div><div class="track" data-tip="grep and rg: 69,369 calls"><div class="bar cost" style="--w:66.4"></div><span class="val">15.7%</span></div></div>
+        <div class="row"><div class="name">Inline scripts</div><div class="track" data-tip="python3 heredocs, node -e, bun -e: 37,022 calls"><div class="bar" style="--w:38.1"></div><span class="val">9.0%</span></div></div>
+        <div class="row"><div class="name">Read, mostly images</div><div class="track" data-tip="58,220 calls, 48,243 of them images"><div class="bar" style="--w:37.2"></div><span class="val">8.8%</span></div></div>
+        <div class="row"><div class="name">Write</div><div class="track" data-tip="19,955 calls"><div class="bar" style="--w:22.4"></div><span class="val">5.3%</span></div></div>
+        <div class="row"><div class="name">git</div><div class="track" data-tip="18,777 calls"><div class="bar" style="--w:20.7"></div><span class="val">4.9%</span></div></div>
+        <div class="row"><div class="name">bx</div><div class="track" data-tip="23,157 calls"><div class="bar bx" style="--w:19"></div><span class="val">4.5%</span></div></div>
+        <div class="row"><div class="name"><code>ls</code> and <code>find</code></div><div class="track" data-tip="15,897 calls"><div class="bar cost" style="--w:16.5"></div><span class="val">3.9%</span></div></div>
+      </div>
+      <div class="legend"><span><i style="background:var(--cost)"></i>Reading code through the shell: 35.5% of $30,885</span><span><i style="background:var(--bx)"></i>bx: 4.5%</span></div>
+    </div>
+    <div class="verdicts">
+      <div><h3>Adopt</h3><div class="chips"><span>TypeScript language-server plugin</span><span>agent-device on the mini</span><span>Vitest's agent reporter</span></div></div>
+      <div><h3>Build</h3><div class="chips"><span><code>cx</code>, after the plugin and a coach hook</span><span><code>look</code>: sheet, crop, diff, probe</span><span>Friction report</span><span><code>dev up|logs|down</code></span><span><code>trpc</code> script in sal-starter</span></div></div>
+      <div><h3>A line in the instructions, no tool</h3><div class="chips"><span>Edits by script</span><span>Waiting by sleep</span></div></div>
+      <div><h3>Don't</h3><div class="chips no"><span>rtk</span><span>bx as MCP</span><span>A mobile twin</span><span>More <code>bx agent</code></span></div></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Two crews agree on the facts and split on the unit</h2>
+  <div class="cmp">
+    <div>
+      <table>
+        <tr><th>Measured independently</th><th class="n">Opus crew</th><th class="n">Fable crew</th></tr>
+        <tr><td>Rivals against bx, 12 pages</td><td class="n">9–60×</td><td class="n fable">9–64×</td></tr>
+        <tr><td><code>js</code> share of calls</td><td class="n">28%</td><td class="n fable">28.2%</td></tr>
+        <tr><td><code>bx agent</code> share</td><td class="n">0.25%</td><td class="n fable">0.14%</td></tr>
+        <tr><td>bx calls with a shell sleep</td><td class="n">36%</td><td class="n fable">37%</td></tr>
+        <tr><td>Direct call against <code>bx.exe</code></td><td class="n">1.9 / 73 ms</td><td class="n fable">1.6 / 76 ms</td></tr>
+        <tr><td><code>board</code> failure rate</td><td class="n">14.3%</td><td class="n fable">14.1%</td></tr>
+      </table>
+    </div>
+    <div>
+      <table>
+        <tr><th>Where they split</th><th>Opus run</th><th>Fable run</th></tr>
+        <tr><td>The unit</td><td>Tokens</td><td class="fable">Turns</td></tr>
+        <tr><td><code>open</code>'s element list</td><td>Drop it</td><td class="fable">Keep it</td></tr>
+        <tr><td>bx's failure rate</td><td>0.41% of daemon calls</td><td class="fable">8.0% of bx turns</td></tr>
+        <tr><td><code>cx</code></td><td>Trial it</td><td class="fable">After two steps that need no tool</td></tr>
+        <tr><td>Defects found</td><td>7</td><td class="fable">12, six of them new</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="crew">
+    <div class="tile"><b>305<i>→</i><u>209</u></b><span>turns, Opus crew to Fable crew</span></div>
+    <div class="tile"><b>1.36<i>→</i><u>1.80</u></b><span>tool calls per turn. The fleet makes 1.14</span></div>
+    <div class="tile"><b>$21<i>→</i><u>$37</u></b><span>list price of the five agents</span></div>
+  </div>
+</section>
+
+<section id="decisions">
+  <h2>Eight decisions</h2>
+  <div class="scroll">
+  <table class="dec stack">
+    <tr><td>1</td><td><code>console</code> and <code>net</code> default to the current page, and <code>open</code> exits non-zero on a 4xx or 5xx. Both change what existing scripts see</td><td><span class="p">Yes, with <code>--all</code></span></td></tr>
+    <tr><td>2</td><td><code>open</code> keeps printing the element list, or stops</td><td><span class="p">Keep it, add <code>-q</code></span></td></tr>
+    <tr><td>3</td><td>Attach to your real Chrome</td><td><span class="p">Yes, opt-in, allowlist</span></td></tr>
+    <tr><td>4</td><td>Stop teaching <code>bx agent</code> as the default</td><td><span class="p">Yes</span></td></tr>
+    <tr><td>5</td><td><code>window.__app</code> as the contract in sal-starter and the game template</td><td><span class="p">Yes, one game first</span></td></tr>
+    <tr><td>6</td><td>Code reading: the TypeScript plugin, a brief line and a coach hook now; <code>cx</code> only for what the friction report still shows. This touches your global Claude setup</td><td><span class="p">Yes</span></td></tr>
+    <tr><td>7</td><td>Install agent-device on the mini</td><td><span class="p">Yes</span></td></tr>
+    <tr><td>8</td><td>Order: trust, then turns with the verb registry first, then the friction report and the eval, then reach</td><td><span class="p">Yes</span></td></tr>
+  </table>
+  </div>
+</section>
+
+<section class="inner" style="border-top:0;padding-top:0">
+  <details>
+    <summary>What this doesn't prove</summary>
+    <div class="body"><ul>
+      <li>No model was in the loop for the bench: token counts come from scripted calls, one run per public page.</li>
+      <li>Tokens are characters / 4. No Claude tokenizer was run.</li>
+      <li>Dollars are API list prices read on 2026-11-09. A subscription may be charged differently.</li>
+      <li>Savings are arithmetic on measured counts. Whether a tip or a new verb changes what agents do is untested.</li>
+      <li>The same-turn screenshot read is one sample in one session.</li>
+      <li>Untested: the TypeScript plugin on TypeScript 7, agent-device from WSL, Chrome's attach prompt on Windows.</li>
+    </ul></div>
+  </details>
+  <details>
+    <summary>Files</summary>
+    <div class="body paths">
+      W:\code\bx\plans\2026-11-09-bx-evaluation-fable-report.md<br>
+      W:\code\bx\plans\2026-11-09-bx-eval-fable\evidence.md<br>
+      W:\code\bx\plans\2026-11-09-bx-eval-fable\memos\field.md<br>
+      W:\code\bx\plans\2026-11-09-bx-eval-fable\memos\usage.md<br>
+      W:\code\bx\plans\2026-11-09-bx-eval-fable\memos\sinks.md<br>
+      W:\code\bx\plans\2026-11-09-bx-eval-fable\memos\bench.md<br>
+      W:\code\bx\plans\2026-11-09-bx-eval-fable\memos\kin.md<br>
+      W:\code\bx\plans\2026-11-09-bx-evaluation-report.md<br>
+      W:\code\bx\plans\artifacts\bx-evaluation-fable.html
+    </div>
+  </details>
+  <details>
+    <summary>Full report</summary>
+    <div class="body report scroll"><!--REPORT:START-->
+<h1>bx evaluation, Fable crew: the cost is turns, and bx's short answers are wrong in twelve places</h1>
+<ul>
+<li><strong>Date:</strong> 2026-11-09</li>
+<li><strong>Status:</strong> done (advice only; no bx source changed)</li>
+<li><strong>Type:</strong> analysis</li>
+<li><strong>Page:</strong> <a target="_blank" rel="noopener" href="https://claude.ai/artifact/JYQVa2MifpoxNj7mW8SqgH">https://claude.ai/artifact/JYQVa2MifpoxNj7mW8SqgH</a> (local copy <code>W:\code\bx\plans\artifacts\bx-evaluation-fable.html</code>)</li>
+<li><strong>Evidence:</strong> <code>W:\code\bx\plans\2026-11-09-bx-eval-fable\evidence.md</code> (lead measurements, corrections, price table)</li>
+<li><strong>Memos, as delivered:</strong> <code>W:\code\bx\plans\2026-11-09-bx-eval-fable\memos\field.md</code>, <code>W:\code\bx\plans\2026-11-09-bx-eval-fable\memos\usage.md</code>, <code>W:\code\bx\plans\2026-11-09-bx-eval-fable\memos\sinks.md</code>, <code>W:\code\bx\plans\2026-11-09-bx-eval-fable\memos\bench.md</code>, <code>W:\code\bx\plans\2026-11-09-bx-eval-fable\memos\kin.md</code></li>
+<li><strong>Run plan:</strong> <code>W:\code\bx\plans\2026-11-09-bx-eval-fable.md</code></li>
+<li><strong>Board:</strong> <a target="_blank" rel="noopener" href="https://board.localhost/t/677">https://board.localhost/t/677</a></li>
+<li><strong>First run (Opus crew), compared in section 7:</strong> <code>W:\code\bx\plans\2026-11-09-bx-evaluation-report.md</code></li>
+</ul>
+<p>This is the blind re-run you asked for. Five Fable 5.2 agents at high effort redid the evaluation without seeing the Opus run. The lead read the Opus report only after their memos were in.</p>
+<h2>The answer</h2>
+<p><strong>bx's design is right and its output is the leanest measured: 9 to 64 times fewer tokens than four rivals over twelve pages, in half the calls. That is no longer the thing to optimise.</strong> Every tool call rides a model turn that re-reads a context of about 220k tokens. That turn costs 6 to 7 cents at list price and about 18 seconds, whatever the tool prints. bx's own text is about 112 tokens of it.</p>
+<p>Three things follow.</p>
+<ol>
+<li><strong>Count turns, not tokens.</strong> One turn costs what about 3,000 tokens of tool output cost. bx should spend output where it saves the next call.</li>
+<li><strong>A short answer has to be right, and bx's is wrong or blind in twelve places.</strong> An agent that trusts them reports a fix as verified when it isn't: 79% of <code>bx console</code> lines on a test page came from earlier pages, a cancelled <code>confirm()</code> prints <code>✓ clicked</code>, a 404 gets a green check, and <code>bx text</code> returns 7% of an article as if it were the article.</li>
+<li><strong>About 6,000 turns and 40 hours of agent wall-clock in four weeks trace to six causes in and around bx.</strong> The largest needs no change to bx: a screenshot can be read in the turn that takes it.</li>
+</ol>
+<p>bx is 4.5% of what your agents spend. Reading, searching and listing files through the shell is 35.5%. The bx work buys trust and reach; the money is in the next tool.</p>
+<table>
+<thead>
+<tr><th>Number</th><th>What it is</th></tr>
+</thead>
+<tbody>
+<tr><td>9–64×</td><td>bx's first look at twelve pages against Playwright CLI, Playwright MCP, agent-browser and Chrome DevTools MCP at their defaults: 3,655 tokens against 34,272 to 232,861, in 12 calls against 24</td></tr>
+<tr><td>$0.061–0.068, 17.8 s</td><td>One model turn carrying a bx call since 2026-10-12, at list price. Mean prompt 223k tokens, 99% of them cache reads</td></tr>
+<tr><td>112</td><td>Estimated tokens of bx text per call</td></tr>
+<tr><td>~3,000</td><td>Tokens of tool output that cost what one turn costs</td></tr>
+<tr><td>2,961</td><td>Screenshot turns followed by a turn that only reads the image (2026-10-12 to 11-08)</td></tr>
+<tr><td>7,314 of 14,751</td><td>bx turns that hold a fixed <code>sleep</code> or <code>bx wait &lt;ms&gt;</code> (2026-10-12 to 11-08); at least 10.5 hours slept</td></tr>
+<tr><td>8.0%</td><td>bx turns with a failed call. The daemon's own failure rate, 0.40%, is diluted by scripted loops</td></tr>
+<tr><td>0.14%</td><td>Invocations that are <code>bx agent</code>, which the skill calls the default</td></tr>
+<tr><td>1.14</td><td>Tool calls per turn across all agents; 90% of turns make exactly one</td></tr>
+<tr><td>35.5%</td><td>Share of all spend that is reading, searching and listing files through the shell (<code>sed -n</code>, <code>cat</code>, <code>grep</code>, <code>ls</code>): 29,600 calls a week</td></tr>
+</tbody>
+</table>
+<p><strong>If you do five things</strong></p>
+<ol>
+<li>Fix the twelve wrong answers (section 3).</li>
+<li>Put <code>bx</code> on the WSL PATH, add <code>bx viewport</code>, give <code>open</code> a ready condition, and teach the same-turn screenshot read (section 2).</li>
+<li>Stand up the friction miner and <code>claude plugin eval</code>, so every later change is measured in turns (sections 4 and 6).</li>
+<li>Go after code reading in three steps: the TypeScript language-server plugin, then a line in the briefs plus a coach hook, then <code>cx</code> for what is left (section 6).</li>
+<li>Build <code>look</code> and <code>bx check</code>, so fewer questions need pixels (sections 4 and 6).</li>
+</ol>
+<h2>1. What a turn costs, and what that changes</h2>
+<ul>
+<li><strong>Fleet-wide, 2026-10-01 to 11-08:</strong> 441,512 model turns and 483,468 tool calls in 755 sessions and 131 projects. $30,885 at API list prices: cache reads $17.7k, cache writes $8.9k, output $4.0k. 96% of turns are Opus 5.5 and the average context is 212k tokens, so a turn costs $0.07 whatever it does. Subagents make 77% of the calls.</li>
+<li><strong>A bx turn:</strong> $0.061 to $0.068 and 17.8 s. bx's text is 0.05% of the prompt that turn re-reads.</li>
+<li><strong>The exchange rate:</strong> 1,000 tokens of tool output cost about $0.02 over their life in context (written to the cache once, then re-read on about 63 later turns). A turn costs about $0.065. One turn is worth roughly 3,000 tokens of output, before its 18 seconds.</li>
+<li><strong>Agents make one call per turn.</strong> 90.2% of tool-using turns issue a single tool call. They batch inside it: a Bash call averages 3.8 to 6.2 shell segments, and a bx call 2.83 invocations.</li>
+</ul>
+<p>These are list prices. What your subscription is charged for the same turns was not measured. Turn counts and wall-clock don't depend on it.</p>
+<p>What this changes in bx's design rules:</p>
+<table>
+<thead>
+<tr><th>Rule today</th><th>Under turn pricing</th></tr>
+</thead>
+<tbody>
+<tr><td>Cap every read (800 tokens of elements, 2,000 of text)</td><td>Keep the caps: a rival's 130k to 230k-token snapshot of one page would not fit a working context. But every cap must print the total and how to get the rest. A cut with no continuation costs turns (section 3, rows 6 and 7).</td></tr>
+<tr><td><code>open</code> prints the element list</td><td>Keep it. It is why navigate-and-observe is one call for bx and two for every rival. The Opus run proposed dropping it to save tokens; discarded output never reaches the context, and the list costs a quarter of a turn when it does. Add <code>-q</code> for chains.</td></tr>
+<tr><td>Shave latency</td><td>Not the lever. The 70 ms trip through <code>bx.exe</code> adds up to 49 minutes over 42,277 invocations; the turns carrying them took 70 hours.</td></tr>
+<tr><td>Keep the skill short</td><td>Its 4,551 tokens are loaded once, about one and a half turns' worth. The skill's problem is that agents don't do what it says (section 4, Teaching).</td></tr>
+</tbody>
+</table>
+<h2>2. Where bx's turns go</h2>
+<p>Measured over 2026-10-12 to 11-08 (14,751 bx turns). Dollars are left out of this table: the usage agent priced cache reads at twice the list rate (evidence, correction 1).</p>
+<table>
+<thead>
+<tr><th>#</th><th>Cause</th><th>Measured</th><th>Change</th></tr>
+</thead>
+<tbody>
+<tr><td>1</td><td>A screenshot, then a separate turn to Read it</td><td>2,961 turn pairs, 14.6 hours. Each image is then re-read on about 63 later turns. 553 <code>js</code> calls measure rects and overflow by hand.</td><td><strong>Works today:</strong> <code>bx snap &lt;path&gt;</code> and a Read of that path in one message. Claude Code ran a Bash call and a Read in the order sent (lead test, one sample). The skill should teach it, and bx should print a path the caller can Read (it prints Windows paths to WSL callers). Then <code>snap --sheet</code> for several states in one image and <code>bx check</code> for layout answers in text.</td></tr>
+<tr><td>2</td><td>Fixed sleeps</td><td>7,314 bx turns hold a shell <code>sleep</code> or <code>bx wait &lt;ms&gt;</code>; 10.5 hours at least. <code>open</code> takes only a URL (<code>W:\code\bx\src\argv\verbs.ts:333</code>). <code>wait --js</code> is the idiom agents kept (887 uses).</td><td><code>open</code> and <code>reload</code> take <code>--until</code> and <code>--then</code>. The skill drops its <code>bx wait 500</code> example (<code>W:\code\bx\skill\SKILL.md:171</code>). <code>bx wait &lt;ms&gt;</code> prints one line naming <code>wait --js</code>.</td></tr>
+<tr><td>3</td><td>Failed calls</td><td>1,178 bx turns (8.0%); 63% of bx errors are retried. Causes: the agent's own <code>js</code> TypeError 228, <code>target_not_found</code> 319, wait or click timeout 228, <code>deadline 10000 ms exceeded</code> 107, an app hook not defined yet 46, shell quoting 68.</td><td>Errors that name the fix: wait for the hook, scope a text target to a container (no way to today, <code>W:\code\bx\src\argv\usage.ts:37</code>), name <code>--deadline</code> in the deadline message (<code>W:\code\bx\src\daemon\daemon.ts:191</code>) and stop capping async <code>js</code> at 10 s.</td></tr>
+<tr><td>4</td><td>No viewport or device</td><td>At least 979 turns. 786 shell calls launch their own Playwright or Puppeteer (724 set a viewport, 222 emulate touch), 193 run <code>--help | grep viewport</code>, 149 wrap the app in an iframe at a width. One agent edited the app to do it.</td><td><code>bx viewport 390x844 [--dpr 3] [--touch]</code>. bx is fixed at 1280×800 (<code>W:\code\bx\src\daemon\session.ts:850</code>). Your own artifact rule needs a 390 px screenshot and bx can't take one.</td></tr>
+<tr><td>5</td><td><code>--help</code> reads looking for things that don't exist</td><td>579 turns. 34 guessed verbs: <code>goto</code>, <code>screenshot</code>, <code>shot</code>, <code>eval</code>, <code>type</code>, <code>close</code>, <code>viewport</code>, <code>resize</code>.</td><td>Accept the guesses as aliases. An unknown verb answers with the nearest real one and its usage line. <code>bx help &lt;topic&gt;</code>.</td></tr>
+<tr><td>6</td><td><code>bx: command not found</code> in WSL</td><td>137 calls in 43 sessions since 2026-10-14; 341 turns. Only <code>bx.exe</code> is on the PATH.</td><td>A <code>bx</code> on the WSL PATH that posts straight to the daemon: 1.6 ms against 75.8 ms through <code>bx.exe</code> (lead test), Linux paths in and out, interop only to cold-start the Windows daemon.</td></tr>
+</tbody>
+</table>
+<p>Together: about 6,000 turns, 30 hours of turn time and 10.5 hours of sleep. The causes overlap and failures won't reach zero, so read it as a ceiling.</p>
+<p><strong>Not waste:</strong> batching. Agents already chain 2.83 invocations per Bash call, so <code>--then</code> (81 uses) and <code>bx do</code> (198) have little left to save. <strong>WSL was the main environment from about 2026-10-21</strong>, not 11-04, so row 6 has been costing turns for three weeks.</p>
+<h2>3. Where bx's output is wrong</h2>
+<p>Every row was reproduced. Rows 1, 2 and 4 to 10 are the bench agent's probes (<code>W:\junk\bx\eval2\bench\data\</code>), row 3 the lead's, row 11 from the daemon logs, row 12 from the code.</p>
+<table>
+<thead>
+<tr><th>#</th><th>Defect</th><th>Evidence</th><th>Change</th></tr>
+</thead>
+<tbody>
+<tr><td>1</td><td><code>bx console</code> and <code>bx net --failed</code> are not scoped to the page being checked</td><td>On a page with six planted problems, 22 of 28 console lines and 8 of 10 failed requests belonged to pages visited earlier, one of them GitHub's. Both Playwright tools and Chrome DevTools MCP scope to the navigation.</td><td>Default to &quot;since the last navigation&quot;; keep <code>--all</code>; print a marker line at each navigation. This changes what <code>console</code> and <code>net</code> print (decision 1).</td></tr>
+<tr><td>2</td><td>Console lines carry no source, and <code>net</code> can contradict them</td><td><code>[error] Failed to load resource: … 404</code> names no URL; on a fresh daemon it was the favicon and <code>net --failed</code> said <code>(none)</code>. A request to <code>127.0.0.1:1</code> printed as a bare path.</td><td>Print the URL on the line. Keep the origin when only the port differs.</td></tr>
+<tr><td>3</td><td>A native <code>confirm()</code> is cancelled and the click reports success</td><td><code>✓ clicked &quot;Delete project&quot;</code>, exit 0, and the page shows <code>kept</code>. <code>prompt()</code> returns null, <code>alert()</code> vanishes. <code>bx help</code> has no dialog verb.</td><td>Report every dialog in the action result (<code>dialog confirm &quot;Delete the project?&quot; → dismissed</code>). <code>--accept</code> on the action; <code>bx dialog accept|dismiss</code> as a standing policy.</td></tr>
+<tr><td>4</td><td>An open dialog's words are invisible</td><td>bx says <code>dialog opened</code> and lists <code>Cancel</code> and <code>Delete</code>. Neither <code>els</code> nor <code>text</code> shows &quot;Delete Alpha? This permanently deletes the project and its files&quot;. <code>text</code> prints the page behind it.</td><td>Print the dialog's text with <code>dialog opened</code>. <code>text</code> reads the top-layer dialog first.</td></tr>
+<tr><td>5</td><td><code>bx open</code> prints a green check on HTTP 404</td><td><code>✓ (untitled) — …/nope.html</code>, exit 0.</td><td>Print the status; warn and exit non-zero at 400 and above.</td></tr>
+<tr><td>6</td><td><code>bx text</code> stops at 8,000 characters with no size and no way to continue</td><td>Wikipedia's article is 111,747 characters; bx returned 8,014 (3 of 40 probes found). <code>js</code> is capped at 4,000, so no bx call returns the rest. Cap: <code>W:\code\bx\src\protocol.ts:112</code>.</td><td>Print <code>8,000 of 111,747</code>. <code>--from &lt;offset&gt;</code> and <code>--out &lt;file&gt;</code>. Main content before page chrome.</td></tr>
+<tr><td>7</td><td><code>els --all</code> does not list all</td><td>Hacker News: 226 elements, 107 shown, and the hint that sent the agent to <code>--all</code> now says <code>--filter</code>. No paging.</td><td><code>--page &lt;n&gt;</code>, <code>els --in &lt;target&gt;</code>, and a hint that is true.</td></tr>
+<tr><td>8</td><td>Repeated controls have no context</td><td>Four rows print <code>button &quot;Delete&quot;</code> four times; the <code>ambiguous</code> error offers the same four.</td><td>Add the row or section: <code>button &quot;Delete&quot; · row &quot;Alpha&quot;</code>.</td></tr>
+<tr><td>9</td><td>A <code>&lt;select&gt;</code> shows neither its options nor its value</td><td><code>combobox &quot;Country&quot;</code> before and after <code>✓ selected &quot;Canada&quot;</code>.</td><td>Print the value; list options on request.</td></tr>
+<tr><td>10</td><td>The new-tab number in the delta is not the number <code>bx tab</code> takes</td><td><code>new tab 2 (now active)</code>, then <code>bx tab 2</code> answers <code>no tab at index 2</code>. The delta prints a page id (<code>W:\code\bx\src\argv\format.ts:28</code>).</td><td>One numbering.</td></tr>
+<tr><td>11</td><td><code>deadline 10000 ms exceeded</code> on calls that were not slow to fail</td><td>107 since 10-12: <code>js</code> 52, navigation 25, click 10, and 8 &quot;during measure&quot; on <code>snap</code>.</td><td>Reproduce the <code>snap</code> case; see section 2, row 3.</td></tr>
+<tr><td>12</td><td><code>bx agent</code> prices cache reads at twice the list rate</td><td><code>CACHE_READ_RATE = 0.1</code> in <code>W:\code\bx\src\agent\pricing.ts</code>, checked 2026-10-12. Opus 5.5 and Sonnet 5.5 bill 0.05×. The <code>est=$</code> line and the budget cap both overstate.</td><td>Per-model cache-read rates and a dated check.</td></tr>
+</tbody>
+</table>
+<p>Smaller: a stale title in the delta after a client-side navigation; a refused connection reported as <code>internal</code>, exit 3, with raw ANSI codes; <code>console</code> and <code>net</code> keep the newest 30 with no line saying older entries were dropped (<code>W:\code\bx\src\daemon\observe.ts:303</code>).</p>
+<p>The Opus run found four more that this crew did not meet and nobody re-tested: headed screenshots saved at device pixels (<code>W:\code\bx\src\daemon\session.ts:1684</code>), the skill's Opus &quot;12/12&quot; claim against 0/12 in the results file, a 10 s interop stall, and exit code 144 on Windows.</p>
+<p><strong>What bx gets right that rivals get wrong:</strong> it is the only tool that says what an action changed. agent-browser answers <code>✓ Done</code> to everything, including a click that navigated. Playwright MCP's click and eval sit on a fixed 500 ms settle; bx's adaptive settle took 144 ms.</p>
+<h2>4. What to change in bx, in order</h2>
+<p><strong>First, trust:</strong> section 3. A verifier that reports other pages' errors and cancelled actions as success costs more than any token it saves.</p>
+<p><strong>Second, turns:</strong> section 2.</p>
+<p><strong>Third, reach.</strong> Ranked by measured demand.</p>
+<table>
+<thead>
+<tr><th>#</th><th>Change</th><th>Evidence</th><th>Risk or limit</th></tr>
+</thead>
+<tbody>
+<tr><td>1</td><td><strong>Attach to your signed-in Chrome</strong> through Chrome's own remote-debugging toggle (Chrome 144+, an Allow prompt)</td><td>Shipped this year by Chrome DevTools MCP, Playwright CLI, agent-browser and browser-use. The resolver is already in bx's playwright-core (<code>W:\code\bx\node_modules\playwright-core\lib\coreBundle.js:42696</code>). It replaces the playwright-crx plan (<code>W:\code\bx\decisions.md:305</code>). Two recent sessions fell back to claude-in-chrome for 547 calls and 321 inline screenshots.</td><td>It reads every tab and cookie. Needs an origin allowlist, fenced page text, and self-heal and <code>tab close --all</code> switched off. The prompt on Windows was not tested. Decision 3.</td></tr>
+<tr><td>2</td><td><strong>Sessions and checkpoints</strong>: <code>--session &lt;name&gt;</code> is an isolated context in one shared browser; <code>bx state save|load &lt;name&gt;</code> restores a login</td><td>A context costs 54 MB against 335 MB for a profile, and opens in 94 ms. A saved login restored in 224 ms (lead tests). 259 profile names for 388 contexts; 75% of daemon starts are headed.</td><td>Two users in one flow becomes possible. Device emulation (DPR, touch) is per context, so this and <code>viewport</code> share plumbing.</td></tr>
+<tr><td>3</td><td><strong>One app contract</strong>: <code>window.__app</code> with <code>ready</code>, <code>state()</code>, <code>act()</code>; <code>bx state</code>, <code>bx act</code>, and <code>open</code> waits on <code>ready</code> by default</td><td>42% of 11,464 <code>js</code> calls read or drive an app hook the project invented. The working loop is: set state through the hook, sleep, read state or screenshot, repeat.</td><td>Lands in sal-starter and the game template. Decision 5.</td></tr>
+<tr><td>4</td><td><strong>Script mode</strong>: <code>bx run -</code> takes inline TypeScript on the flow API, and steps return data</td><td>87% of daemon operations come from scripted loops. 975 scratch scripts drive bx and 1,431 calls go through sourced shell helpers. Public numbers agree: step-at-a-time CLIs took 40 to 50 calls where a scripted run took 14 to 17. The flow API returns void today (<code>W:\code\bx\src\flows\api.ts:187</code>).</td><td>None found.</td></tr>
+<tr><td>5</td><td><strong><code>bx src &lt;target&gt;</code></strong>: from an element to its component and file line</td><td>A vendor benchmark on 331 tasks: 20.7 s and 96% against 45.1 s and 86%. It attacks code reading from the UI side.</td><td>React dev builds only. Vendor number.</td></tr>
+<tr><td>6</td><td><strong><code>bx clock</code></strong>: step a game's time deterministically, plus <code>snap --strip</code></td><td>Playwright's clock ran 5,000 ms of game time in 1,290 ms and repeated exactly (lead test). Agents probe sims with sleeps and hit the hook before it exists.</td><td>GPU rendering stays on Windows: 1.3 ms a frame there against 28 to 43 ms in software on Linux.</td></tr>
+<tr><td>7</td><td><strong>Missing verbs</strong>, in the order agents reach for them: <code>upload</code>, <code>route</code> (mock an error, an empty list, a slow reply), <code>hover</code>, <code>storage</code></td><td>Field survey: every rival has them. Own-Playwright scripts are bx being bypassed in 51 projects.</td><td>None found.</td></tr>
+<tr><td>8</td><td><strong><code>bx check</code></strong>: overflow, clipped text, overlap, tap targets, axe-core, and your house rules as text</td><td>553 <code>js</code> calls measure layout by hand. axe-core finds about 57% of accessibility issues. impeccable ships 62 deterministic rules, including an eyebrow chip above a heading and numbered section labels.</td><td>impeccable on a signed-in page was not tested.</td></tr>
+<tr><td>9</td><td><strong>Run where Chrome isn't</strong>: fall back to Playwright's Chromium</td><td>A two-line change passed bx's smoke suite on Linux, 21 of 21 (lead test). Flows can then run in CI on the mini.</td><td>No GPU there.</td></tr>
+</tbody>
+</table>
+<p><strong>Teaching</strong></p>
+<ul>
+<li><strong>Rewrite the skill around what agents do.</strong> It calls <code>bx agent</code> the default; agents used it for 0.14% of invocations. 48% of the skill is <code>bx agent</code>, canvas, games and recording. Lead with: open with a ready condition, act, read state, look only when the question is visual. Move the rest to <code>bx help &lt;topic&gt;</code>.</li>
+<li><strong>Put the advice in the output.</strong> The skill has not moved behaviour: <code>--until</code> 237 uses against 7,314 sleep turns, <code>expect</code> 122, <code>els --diff</code> 10. One line at the moment of misuse, once per session, will be read.</li>
+<li><strong>Measure with <code>claude plugin eval</code></strong> (Claude Code 2.1.269+): cases × runs against a no-plugin baseline, with graders and a cost column. The fixture benchmark is saturated, and the bench agent's harness (<code>W:\junk\bx\eval2\bench\run.mjs</code>) belongs in the repo as a size gate.</li>
+</ul>
+<h2>5. Ideas from outside the brief</h2>
+<ol>
+<li><strong>Verification that costs no turn.</strong> A PostToolUse hook on Edit and Write asks the bx daemon for console errors and failed requests that are new since the edit, and adds them beside the tool result. Nothing new, nothing printed. The mechanism exists (<code>additionalContext</code>, capped at 10,000 characters). It needs row 1 of section 3 first. Designed, not built.</li>
+<li><strong>A coach hook.</strong> One rule file: a command pattern and a one-line tip, shown once per session per rule, with a counter. <code>sleep</code> beside bx → <code>--until</code>. <code>sleep 100; cat &lt;task&gt;.output</code> → Monitor (615 Monitor calls against 10,013 sleeps). <code>sed -n</code> on a <code>.ts</code> file after <code>grep</code> → the language server. Eight single-read turns in a row → several Reads in one message. The counters tell the miner whether a tip changed anything.</li>
+<li><strong>Bookkeeping from hooks, not turns.</strong> <code>sal card</code> is 575 calls a week and each spends a full turn ($46 a week at list). The card can be written by a hook from the transcript. <code>board</code> fails 14.1% of calls (133 JSON parse errors, 107 &quot;not reachable&quot;) and 62% of those are retried.</li>
+<li><strong>One image, every viewport.</strong> <code>bx snap --sheet --at 1280,390</code>: the desktop and phone check your artifact rule asks for, in one Read.</li>
+<li><strong>bx pre-runs the QA flows.</strong> Each <code>qa</code> flow is machine-checked before you click through it. No data; the same idea as the Opus run.</li>
+</ol>
+<h2>6. What to build besides bx</h2>
+<p>Ranked by the sink each addresses. Weekly figures are the 39-day total divided by 5.57; savings are arithmetic at list price, not tested.</p>
+<table>
+<thead>
+<tr><th>#</th><th>Sink, per week</th><th>Verdict</th></tr>
+</thead>
+<tbody>
+<tr><td>1</td><td><strong>Reading code through the shell</strong>: 29,600 calls, $1,970 (35.5% of all spend). 24,004 grep-then-read pairs; 35% of file reads return to a file already read in that thread; agents pass over Read and Grep 13 to 1.</td><td>Three steps, each measured before the next. <strong>(a) Adopt</strong> Claude Code's LSP tool with the TypeScript language-server plugin. It isn't installed, and bx is on TypeScript 7 while the server's README installs 6: untested. <strong>(b)</strong> One line in the global instructions and crew briefs (whole files through Read, several per message) plus the coach hook. <strong>(c) Build <code>cx</code></strong> for what is left: <code>cx outline</code>, <code>cx read a.ts:40-140 b.ts#fn</code> with several targets, and &quot;unchanged since your last read&quot;. Only 14% of searches are a bare identifier, so a symbol lookup alone won't carry it. Estimated $240 to $310 and 4,300 to 5,300 turns a week.</td></tr>
+<tr><td>2</td><td><strong>Looking at pixels</strong>: 8,660 image Reads; 22,315 turns that read exactly one image; 1,460 hand-built contact sheets and 931 crops in 39 days.</td><td><strong>Build <code>look</code></strong>: <code>sheet</code>, <code>crop</code>, <code>diff</code> (changed regions as text plus one crop), <code>probe</code> (numbers, no image), <code>frames &lt;video&gt;</code>. Standalone, with bx's <code>snap --sheet</code> on top.</td></tr>
+<tr><td>3</td><td><strong>Nobody is measuring.</strong> Both runs found everything by mining transcripts.</td><td><strong>Build the friction miner</strong>: a weekly per-tool, per-verb report of calls, failures, retries and turns. The prototypes are <code>W:\junk\bx\eval2\sinks\</code> (every transcript into SQLite in about two minutes) and <code>W:\junk\bx\eval2\usage\</code>. It needs no telemetry switch.</td></tr>
+<tr><td>4</td><td><strong>Phone verification</strong>: Expo apps are verified in a browser 9 to 1 (5,386 bx calls against 686 native-side). One session built its own <code>./hc ui</code> and <code>./hc tap --label</code>.</td><td><strong>Adopt agent-device</strong> on the mini (Callstack, MIT, TypeScript): bx's pattern for simulators. Its docs suggest ngrok or cloudflared, which your rules forbid; binding to the LAN is the documented alternative. Not tested from WSL.</td></tr>
+<tr><td>5</td><td><strong>Game verification</strong>: three.js projects read 21,746 images in 39 days. Real-device sharpness, which your rules ask for, got 103 calls.</td><td><strong>Build it into bx</strong> (section 4, rows 3 and 6) plus state as text from the game.</td></tr>
+<tr><td>6</td><td><strong>Dev-server lifecycle</strong>: 790 calls; <code>ps</code>, <code>kill</code> and <code>lsof</code> fail 9.2% of the time.</td><td><strong>Build <code>dev</code></strong>: <code>up</code> (idempotent, waits for ready), <code>logs --since</code>, <code>down</code> (only what it started). No more orphaned servers.</td></tr>
+<tr><td>7</td><td><strong>API probes</strong>: 370 scratch tRPC or HTTP scripts, each redoing sign-in.</td><td><strong>A <code>trpc</code> script in sal-starter</strong>: call any procedure as a signed-in user, budgeted JSON out.</td></tr>
+<tr><td>8</td><td><strong>Edits by script</strong>: 4,320 python heredocs and 2,600 <code>sed -i</code> against 2,210 Edit calls; a read-back follows 34 to 40% of them.</td><td><strong>No tool.</strong> 399 of 533 Edit errors were the read-gate, which is already off inside the working directory in this harness, and several Edit calls fit in one message. One line in the instructions; re-measure.</td></tr>
+<tr><td>9</td><td><strong>Waiting by <code>sleep</code> outside bx</strong>: 1,800 calls holding 30 wall-hours.</td><td><strong>No tool.</strong> Background tasks and Monitor exist. A coach rule.</td></tr>
+<tr><td>10</td><td><strong>Postgres probes</strong>: 2,247 in 39 days.</td><td><strong>Wrap <code>psql</code></strong> in a budgeted read-only <code>db</code>. Later.</td></tr>
+</tbody>
+</table>
+<p>Adopt as they are: Vitest's agent reporter, and background Bash with Monitor for long processes.</p>
+<p><strong>What not to do</strong></p>
+<ul>
+<li><strong>Don't adopt rtk.</strong> JetBrains measured 425 trials: median cost up 7.6% at low effort and 0.1% at high. Quesma measured 1,740 attempts: the bill down about 5%, pass rate 84% to 83%.</li>
+<li><strong>Don't move bx to MCP</strong>, don't replace it with agent-browser or Playwright CLI, don't build a mobile twin, and don't continue the playwright-crx bridge.</li>
+<li><strong>Don't trim bx's output further</strong>, and don't add diffing (<code>els --diff</code>: 10 uses).</li>
+<li><strong>Don't invest in <code>bx agent</code></strong> until an eval can show the result.</li>
+</ul>
+<h2>7. Where the two runs differ</h2>
+<p><strong>Same answer, measured independently</strong></p>
+<table>
+<thead>
+<tr><th>Finding</th><th>Opus crew</th><th>Fable crew</th></tr>
+</thead>
+<tbody>
+<tr><td>bx's first look, 12 pages</td><td>3,595 tokens; rivals 9–60× more</td><td>3,655 tokens; rivals 9–64× more</td></tr>
+<tr><td><code>js</code> share of invocations</td><td>28%</td><td>28.2%</td></tr>
+<tr><td><code>bx agent</code> share</td><td>0.25%</td><td>0.14%</td></tr>
+<tr><td>bx calls carrying a shell <code>sleep</code></td><td>36%</td><td>37% (5,420 of 14,763)</td></tr>
+<tr><td>A <code>js</code> call from WSL, direct against through <code>bx.exe</code></td><td>1.9 ms / 73.4 ms</td><td>1.6 ms / 75.8 ms</td></tr>
+<tr><td>Screenshots against bx's text</td><td>about 5× the tokens</td><td>about 4× the carry cost</td></tr>
+<tr><td><code>board</code> failure rate</td><td>14.3%</td><td>14.1%</td></tr>
+</tbody>
+</table>
+<p>Both also found: the cancelled <code>confirm()</code>, unscoped <code>console</code> and <code>net</code>, no viewport, no row context or values in <code>els</code>, attach through Chrome's own toggle, an app contract, <code>bx src</code>, script mode, a text-returning layout check, the skill rewrite, the TypeScript plugin, agent-device, <code>look</code>, <code>cx</code>, a friction report, and the same list of things not to do.</p>
+<p><strong>Where the Fable crew disagrees</strong></p>
+<table>
+<thead>
+<tr><th>Topic</th><th>Opus run</th><th>Fable run</th></tr>
+</thead>
+<tbody>
+<tr><td>The unit</td><td>Tokens: &quot;bx's text is 1% of tool-result tokens; code reading is 74%&quot;</td><td>Turns and dollars: a turn costs the same whatever it reads, so code reading is 35.5% of spend and the fix is fewer turns, not smaller reads</td></tr>
+<tr><td><code>open</code>'s element list</td><td>Drop it by default (its decision 1)</td><td>Keep it; it is bx's one-call advantage</td></tr>
+<tr><td>bx's failure rate</td><td>0.41%</td><td>8.0% of bx turns; the 0.41% counts scripted loops</td></tr>
+<tr><td>When WSL became the main caller</td><td>2026-11-04</td><td>About 2026-10-21</td></tr>
+<tr><td><code>cx</code></td><td>Trial it, fourth in the list</td><td>The largest sink, but only after two steps that need no new tool</td></tr>
+<tr><td><code>snap --ask</code> (a small model answers)</td><td>Yes, for checks</td><td>Not yet: a same-turn read and <code>bx check</code> remove the turn without a model call</td></tr>
+<tr><td>rtk</td><td>0.5% saving in one replay</td><td>Costs more in one study, saves 5% in another</td></tr>
+</tbody>
+</table>
+<p><strong>Only in the Fable run:</strong> the turn price and the 3,000-token exchange rate; six of the twelve defects in section 3 (rows 4, 5, 7, 10, 11 and 12) and the measured size of the shared ones (79% stale console lines, 7% of an article); <code>bx: command not found</code> counted; the same-turn screenshot read; sessions and checkpoints with measured costs; bx running natively on Linux; <code>claude plugin eval</code> as the measure; <code>dev</code>, <code>trpc</code> and the hook ideas; the stale price table in <code>pricing.ts</code>.</p>
+<p><strong>Only in the Opus run:</strong> the four defects listed under section 3; <code>js --out</code> and <code>--frame</code> for iframes (793 calls reach through <code>contentWindow</code>); tRPC calls in the action delta; <code>bx.json</code> per repo; a repo card; pinning effort per rung in <code>bx agent</code>; one registry for verbs (a verb is defined in about ten files). None of these is contradicted here, and the registry still comes before sections 2 to 4 add verbs.</p>
+<p><strong>The crews themselves</strong> (subagent transcripts, list prices; <code>W:\junk\bx\eval2\lead\scripts\crew.py</code>)</p>
+<table>
+<thead>
+<tr><th></th><th>Opus 5.5 crew</th><th>Fable 5.2 crew</th></tr>
+</thead>
+<tbody>
+<tr><td>Turns</td><td>305</td><td>209</td></tr>
+<tr><td>Tool calls, and per turn</td><td>414, 1.36</td><td>376, 1.80</td></tr>
+<tr><td>Output tokens</td><td>350k</td><td>421k</td></tr>
+<tr><td>List price</td><td>$21.08</td><td>$36.66</td></tr>
+<tr><td>Longest agent</td><td>20 min</td><td>32 min</td></tr>
+</tbody>
+</table>
+<ul>
+<li>The Fable crew cost 1.7× as much in 31% fewer turns, and batched more calls per turn than the fleet does (1.14).</li>
+<li>It probed harder: the bench agent ran each defect to a verbatim reproduction, and the usage and sinks agents priced their findings.</li>
+<li>It also made the run's one material error: the usage agent took its prices from bx's stale table, which the lead caught by checking the published one.</li>
+<li>The Opus crew read the source more closely: the device-pixel screenshot scale and the skill's false benchmark claim are code-reading finds.</li>
+</ul>
+<h2>8. Decisions I need from you</h2>
+<p>The Opus run's seven are still open. This table replaces them.</p>
+<table>
+<thead>
+<tr><th>#</th><th>Decision</th><th>My pick</th></tr>
+</thead>
+<tbody>
+<tr><td>1</td><td><code>bx console</code> and <code>bx net</code> default to the current page, and <code>open</code> exits non-zero on a 4xx or 5xx. Both change what existing scripts see.</td><td>Yes to both, with <code>--all</code> for the old <code>console</code> and <code>net</code> behaviour</td></tr>
+<tr><td>2</td><td><code>open</code> keeps printing the element list (Fable) or stops (Opus)</td><td>Keep it, add <code>-q</code></td></tr>
+<tr><td>3</td><td>Attach to your real Chrome</td><td>Yes, opt-in per run, with an origin allowlist</td></tr>
+<tr><td>4</td><td>Stop teaching <code>bx agent</code> as the default</td><td>Yes; keep it for third-party sites and long chores with a checkable end</td></tr>
+<tr><td>5</td><td><code>window.__app</code> as the contract in sal-starter and the game template</td><td>Yes; sal-starter and one game first</td></tr>
+<tr><td>6</td><td>Code reading: install the TypeScript plugin and add the brief line and coach hook now, and build <code>cx</code> only for what the miner still shows afterwards</td><td>Yes. This touches your global Claude setup</td></tr>
+<tr><td>7</td><td>Install agent-device on the mini</td><td>Yes</td></tr>
+<tr><td>8</td><td>Order</td><td>Section 3, then section 2 with the verb registry first, then the miner and <code>claude plugin eval</code>, then section 4's table from the top</td></tr>
+</tbody>
+</table>
+<p>I can size any of these in agent-hours with <code>/scope</code>.</p>
+<h2>9. What this doesn't prove</h2>
+<ul>
+<li><strong>No model was in the loop for the bench.</strong> Token counts are what each call returns under a scripted sequence, not what an agent would bill. One run per public page.</li>
+<li><strong>Tokens are characters / 4</strong> (OpenAI's o200k_base as a second column in the bench). No Claude tokenizer was run.</li>
+<li><strong>Dollars are API list prices</strong>, read 2026-11-09. A subscription may be charged differently.</li>
+<li><strong>Savings are arithmetic on measured counts</strong>, not tested. Whether a tip, a skill line or a new verb changes what agents do is the open question behind every row, which is why the miner and the eval come early.</li>
+<li><strong>The same-turn screenshot read is one sample</strong> in one session.</li>
+<li><strong>Latency is not like for like:</strong> bx ran through WSL interop on Windows Chrome 157, the rivals on Linux Chromium 158.</li>
+<li><strong>Untested:</strong> the TypeScript plugin on TypeScript 7, agent-device from WSL, Chrome's attach prompt on Windows, impeccable on a signed-in page, the push-verification hook.</li>
+<li><strong>The blind rule held as far as it can be checked:</strong> no agent tool call named a first-run file (evidence, &quot;The blind rule&quot;).</li>
+</ul>
+<h2>10. How the run went</h2>
+<ul>
+<li>Five agents on Fable 5.2 at high effort, started together after the plan and briefs were committed (<code>6b87b2c</code>). All five memos arrived within 45 minutes and every agent is stopped.</li>
+<li>There was no sample gate, as in the first run: the agents wrote memos for the lead, not output for you.</li>
+<li>A hook stops subagents writing report files, so each sent its memo in parts and the lead saved them verbatim.</li>
+<li>The lead ran its own tests (Linux-native bx, call paths, WebGL, context cost, storage state, the mocked clock, native dialogs, call ordering) and re-priced the usage memo.</li>
+<li>Scratch left on disk: <code>W:\junk\bx\eval2\</code> (about 1.5 GB after clean-up). <code>W:\junk\bx\eval2\sinks\sinks.db</code> (982 MB) holds command text from your transcripts; delete it once you've read this. The bench's raw outputs named <code>T5-httpbin-*</code> under <code>W:\junk\bx\eval2\bench\out-main\</code> contain this machine's public IP.</li>
+<li>Nothing was pushed. No bx source changed.</li>
+</ul>
+
+<!--REPORT:END--></div>
+  </details>
+</section>
+
+<footer>bx evaluation, Fable 5.2 crew, 2026-11-09</footer>
+</div>
+<div id="tip" role="tooltip"></div>
+
+<script>
+  (function () {
+    var tip = document.getElementById('tip');
+    function show(el, x, y) {
+      tip.textContent = el.getAttribute('data-tip');
+      tip.style.opacity = '1';
+      var w = tip.offsetWidth, h = tip.offsetHeight;
+      tip.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, x + 12)) + 'px';
+      tip.style.top = Math.max(8, y - h - 12) + 'px';
+    }
+    function hide() { tip.style.opacity = '0'; }
+    document.querySelectorAll('[data-tip]').forEach(function (el) {
+      el.setAttribute('tabindex', '0');
+      el.addEventListener('mousemove', function (e) { show(el, e.clientX, e.clientY); });
+      el.addEventListener('mouseleave', hide);
+      el.addEventListener('focus', function () { var r = el.getBoundingClientRect(); show(el, r.left + 20, r.top); });
+      el.addEventListener('blur', hide);
+    });
+  })();
+</script>
