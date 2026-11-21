@@ -17,6 +17,8 @@ export interface RunFile {
   token: string;
   headless: boolean;
   startedAt: string; // ISO
+  gpu?: string; // --gpu the daemon was started with (resolved per launch)
+  chromeArgs?: string[]; // extra Chrome switches it was started with
 }
 
 // ---------------------------------------------------------------------------
@@ -507,6 +509,11 @@ export interface RecordStatusResult {
 export interface StatusResult {
   profile: string;
   headless: boolean;
+  // Present when the daemon was started with --gpu (BX_GPU); adapter and arg
+  // are null until the first launch resolves it.
+  gpu?: { requested: string; adapter: string | null; arg: string | null };
+  chromeArgs?: string[]; // --chrome-arg / BX_CHROME_ARGS, when any
+
   browserRunning: boolean;
   pages: PageInfo[];
   recording: string | null; // slug when recording

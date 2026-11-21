@@ -36,6 +36,7 @@ import {
 } from "../protocol.ts";
 import { ACTION_LOG_CAP, ActionLog } from "./actionLog.ts";
 import { nearMatches, refCount, resolveTarget as resolveIn, scanEls } from "./resolve.ts";
+import { type GpuChoice, GpuError, resolveGpu } from "./gpu.ts";
 import { seedOsPasswordCheck } from "./osPassword.ts";
 import { jsFunctionSource, jsProgram, jsSyntaxError } from "./serialize.ts";
 import {
@@ -644,6 +645,10 @@ function stamp(d: Date): string {
 export interface SessionOptions {
   profile: string;
   headless: boolean;
+  /** --gpu: resolved to an adapter LUID at every launch (daemon/gpu.ts). */
+  gpu?: string;
+  /** --chrome-arg / BX_CHROME_ARGS: extra Chrome switches, passed as given. */
+  chromeArgs?: string[];
 }
 
 /**
@@ -671,6 +676,10 @@ function errorMessage(err: unknown): string {
 export class Session {
   readonly profile: string;
   readonly headless: boolean;
+  readonly gpu: string | undefined;
+  readonly chromeArgs: string[];
+  /** The adapter the last launch pinned for --gpu, and the switch that did it. */
+  private gpuChoice: GpuChoice | null = null;
   private readonly profileDir: string;
   private readonly snapsDir: string;
   private context: BrowserContext | null = null;
@@ -718,6 +727,8 @@ export class Session {
   constructor(opts: SessionOptions) {
     this.profile = opts.profile;
     this.headless = opts.headless;
+    this.gpu = opts.gpu;
+    this.chromeArgs = opts.chromeArgs ?? [];
     const bx = path.join(os.homedir(), BX_DIR_NAME);
     this.profileDir = path.join(bx, PROFILES_DIR, opts.profile);
     this.snapsDir = path.join(bx, SNAPS_DIR);
@@ -801,6 +812,7 @@ export class Session {
     try {
       return await this.launch();
     } catch (err) {
+      if (err instanceof GpuError) throw { code: "browser_launch_failed", message: err.message };
       throw {
         code: "browser_launch_failed",
         message: `${errorMessage(err)} — is another bx daemon using profile "${this.profile}"?`,
@@ -842,6 +854,11 @@ export class Session {
     // Must precede every launch: a cold profile makes Chrome probe the Windows
     // password with a failed logon, and enough of those lock the account.
     console.log(`[${new Date().toISOString()}] ${seedOsPasswordCheck(this.profileDir)}`);
+    // Re-read every launch: adapter LUIDs change across reboots and driver resets.
+    if (this.gpu !== undefined) {
+      this.gpuChoice = await resolveGpu(this.gpu);
+      console.log(`[${new Date().toISOString()}] --gpu ${this.gpu}: ${this.gpuChoice.adapter.description} (${this.gpuChoice.arg})`);
+    }
     const options = {
       channel: "chrome",
       // Playwright adds --no-sandbox unless this is true, and bx browses arbitrary sites.
@@ -849,7 +866,7 @@ export class Session {
       headless: this.headless,
       viewport: { width: 1280, height: 800 },
       // 64 MB: an uncapped disk cache is most of a profile's ~84 MB.
-      args: ["--disk-cache-size=67108864"],
+      args: ["--disk-cache-size=67108864", ...(this.gpuChoice ? [this.gpuChoice.arg] : []), ...this.chromeArgs],
     };
     let context: BrowserContext;
     try {
@@ -2169,6 +2186,10 @@ export class Session {
     return {
       profile: this.profile,
       headless: this.headless,
+      ...(this.gpu !== undefined
+        ? { gpu: { requested: this.gpu, adapter: this.gpuChoice?.adapter.description ?? null, arg: this.gpuChoice?.arg ?? null } }
+        : {}),
+      ...(this.chromeArgs.length > 0 ? { chromeArgs: this.chromeArgs } : {}),
       browserRunning: this.browserRunning,
       pages,
       recording: recordingSlug(),

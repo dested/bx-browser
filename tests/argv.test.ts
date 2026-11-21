@@ -11,7 +11,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { CliError } from "../src/argv/errors.ts";
-import { extractGlobals, type Globals, repairMsysArgs, wantsHelp } from "../src/argv/parse.ts";
+import { extractGlobals, type Globals, modeNoteText, repairMsysArgs, wantsHelp } from "../src/argv/parse.ts";
 import { serveArgv } from "../src/argv/serve.ts";
 import { readRunFile } from "../src/client.ts";
 import { isServed, runVerb, type VerbIO } from "../src/argv/verbs.ts";
@@ -20,7 +20,16 @@ import type { ActionResult, ArgvResponse, Cmd, CmdResult } from "../src/protocol
 const ARGV_DIR = path.resolve(import.meta.dir, "..", "src", "argv");
 
 function globals(over: Partial<Globals> = {}): Globals {
-  return { profile: "p", headless: undefined, json: false, deadlineMs: undefined, batch: false, ...over };
+  return {
+    profile: "p",
+    headless: undefined,
+    gpu: undefined,
+    chromeArgs: [],
+    json: false,
+    deadlineMs: undefined,
+    batch: false,
+    ...over,
+  };
 }
 
 const ACTION: ActionResult = {
@@ -65,8 +74,42 @@ function fakeIO(answer: (c: Cmd) => CmdResult, cwd = "C:\\work"): VerbIO & { sen
 describe("parse", () => {
   test("globals come out from anywhere; the rest keeps its order", () => {
     const { globals: g, rest } = extractGlobals(["click", "--profile", "a", "Save", "--json", "--headless", "--deadline", "2000"]);
-    expect(g).toEqual({ profile: "a", headless: true, json: true, deadlineMs: 2000, batch: false });
+    expect(g).toEqual({
+      profile: "a",
+      headless: true,
+      gpu: undefined,
+      chromeArgs: [],
+      json: true,
+      deadlineMs: 2000,
+      batch: false,
+    });
     expect(rest).toEqual(["click", "Save"]);
+  });
+
+  test("--gpu and repeatable --chrome-arg are globals; their values never reach the verb", () => {
+    const { globals: g, rest } = extractGlobals([
+      "--gpu",
+      "nvidia",
+      "js",
+      "--chrome-arg",
+      "--use-angle=d3d11",
+      "1",
+      "--chrome-arg",
+      "--enable-unsafe-webgpu",
+    ]);
+    expect(g.gpu).toBe("nvidia");
+    expect(g.chromeArgs).toEqual(["--use-angle=d3d11", "--enable-unsafe-webgpu"]);
+    expect(rest).toEqual(["js", "1"]);
+    expect(() => extractGlobals(["--gpu"])).toThrow(CliError);
+    expect(() => extractGlobals(["--chrome-arg", "use-angle=d3d11", "status"])).toThrow(CliError);
+  });
+
+  test("a different --gpu than the running daemon's gets a note; BX_GPU-free runs stay quiet", () => {
+    const run = { profile: "r", headless: false, gpu: "nvidia" };
+    expect(modeNoteText(run, { headless: false })).toBeNull();
+    expect(modeNoteText(run, { headless: false, gpu: "nvidia" })).toBeNull();
+    expect(modeNoteText(run, { headless: false, gpu: "intel" })).toContain("started with --gpu nvidia");
+    expect(modeNoteText({ profile: "r", headless: false }, { headless: false, gpu: "4090" })).toContain("with no --gpu");
   });
 
   test("bad globals are usage errors", () => {

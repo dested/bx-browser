@@ -1,6 +1,6 @@
 # bx — cliffnotes
 
-Last updated: 2026-10-12
+Last updated: 2026-11-20
 
 Purpose-built browser automation for Claude Code. A per-profile **daemon**
 (runs under **Node** — not Bun; see decisions.md) holds one real Chrome via
@@ -39,6 +39,7 @@ src/
     distill.ts       els in-page scan: shadow DOM, same-origin iframes, modals, --diff, --clickables
     observe.ts       console/net circular buffers tagged by tab, net ids + netBody, per-action error marks
     osPassword.ts    pre-launch seed of Chrome's OS blank-password cache (stops failed Windows logons)
+    gpu.ts           --gpu: DXGI adapter lookup (PowerShell) → --use-adapter-luid, per launch
     record.ts        recording V1: start/stop/mark/save/status/distill, ring buffer, follow,
                      package (video.webm, transcript.txt, recording.json), background distill
     screencast.ts    CDP Page.startScreencast per tab → paced frames → our own ffmpeg (VP8)
@@ -72,6 +73,7 @@ tests/resolve.test.ts    resolver scenarios in a real headless Chrome (re-runs i
 tests/serialize.test.ts  js wrapping + serializer (no browser)
 tests/observe.test.ts    ring wrap, tab filter, net entry lifecycle (no browser)
 tests/maintenance.test.ts  doctor/gc incl. junction safety (no browser)
+tests/gpu.test.ts    --gpu adapter parsing/choice, daemon launch argv (no browser, no DXGI)
 tests/script.test.ts, tests/target.test.ts  batch splitting, parseTarget (no browser)
 site/                bx.dested.com landing — plain "no-slop" HTML: App.tsx is one
                      self-contained semantic doc + ~40-line index.css (no Tailwind,
@@ -179,6 +181,10 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
   On a cold profile, Chrome checks for a blank Windows password with a real
   (failed) interactive logon, and a burst of those locks the Windows account.
   Any new launch path must call it.
+- Launch prefs (`--headless`, `--gpu`, `--chrome-arg`, `BX_GPU`, `BX_CHROME_ARGS`) apply only when a
+  command STARTS the daemon (client.ts launchArgs → daemon argv → Session). A running daemon keeps its
+  own; a different `--gpu` gets a stderr note. `--gpu` re-resolves the adapter LUID on every launch,
+  self-heal included. From WSL, env vars reach bx.exe only through WSLENV; prefer the flags.
 - `bx tab close --all` reopens one blank tab after closing every page — closing
   the last page of a persistent context can take the browser (and the daemon's
   usable context) down with it, so the blank keeps the context alive. Don't drop

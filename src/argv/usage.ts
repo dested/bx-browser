@@ -3,7 +3,7 @@
 
 export const USAGE = `bx — browser automation for Claude Code
 
-Usage: bx [--profile <name>] [--headless] [--json] <command> [args]
+Usage: bx [--profile <name>] [--headless] [--gpu <pref>] [--json] <command> [args]
 
 Navigation
   open <url>                       open a url, then print its interactive elements
@@ -140,6 +140,15 @@ Daemon
 Flags
   --profile <name>                 browser session to use (default: "default")
   --headless                       launch headless when starting the daemon
+  --gpu <pref>                     when starting the daemon, pin Chrome (and all
+                                   its WebGL) to one GPU: high-performance,
+                                   low-power, or part of an adapter name
+                                   (nvidia, 4090, intel). Windows; re-resolved
+                                   every launch. Default: BX_GPU, else Chrome's
+                                   own pick. \`bx status\` shows the adapter
+  --chrome-arg <switch>            extra Chrome switch when starting the daemon,
+                                   repeatable (--chrome-arg --use-angle=d3d11);
+                                   BX_CHROME_ARGS adds space-separated ones
   --timeout <ms>                   override the 5000ms default on click, fill,
                                    select, wait and expect
   --deadline <ms>                  give up on a command after this long (default

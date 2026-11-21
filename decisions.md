@@ -2,6 +2,19 @@
 
 Newest first. Append-only; supersede, never delete.
 
+## 2026-11-20 — `--gpu` pins the adapter by LUID, read from DXGI at every launch
+
+**Why:** Chrome's GPU process runs every WebGL context on one D3D11 adapter, so `powerPreference` can't
+leave it, and the per-app Windows GPU preference (UserGpuPreferences, GpuPreference=2 for chrome.exe) didn't
+move it when the iGPU enumerated first. `--use-adapter-luid=<high>,<low>` (decimal) does, tested in both
+directions. LUIDs are assigned at boot and can change on a driver reset, so bx looks them up per launch
+(IDXGIFactory6::EnumAdapterByGpuPreference through PowerShell Add-Type over raw vtable slots) instead of
+storing one. A `--gpu` that matches nothing fails the launch: quietly falling back to Chrome's pick is the
+bug being fixed.
+**Rejected:** a machine-wide registry preference (didn't work, and touches every Chrome); a DXGI verb in
+bx.exe (the daemon would depend on a built exe; PowerShell is always there). `--force_high_performance_gpu`
+was not tested: the Intel-first state didn't reproduce, and the LUID pin holds whatever the OS order is.
+
 ## 2026-11-02 — Chrome always launches with its sandbox on
 
 **Why:** Playwright passes --no-sandbox unless `chromiumSandbox: true`, and bx points a

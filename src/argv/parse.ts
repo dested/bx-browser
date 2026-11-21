@@ -17,6 +17,10 @@ export interface Globals {
   profile: string;
   // undefined = the user did not ask; adopt whatever daemon is already running.
   headless: boolean | undefined;
+  // --gpu for a daemon this command starts; undefined = BX_GPU or Chrome's own pick.
+  gpu: string | undefined;
+  // --chrome-arg switches (repeatable) for a daemon this command starts.
+  chromeArgs: string[];
   json: boolean;
   // Per-command daemon deadline (--deadline <ms>); undefined = client default.
   deadlineMs: number | undefined;
@@ -49,6 +53,8 @@ export function extractGlobals(argv: string[]): { globals: Globals; rest: string
   const rest: string[] = [];
   let profile = "default";
   let headless: boolean | undefined;
+  let gpu: string | undefined;
+  const chromeArgs: string[] = [];
   let json = false;
   let deadlineMs: number | undefined;
 
@@ -70,6 +76,24 @@ export function extractGlobals(argv: string[]): { globals: Globals; rest: string
       json = true;
       continue;
     }
+    if (arg === "--gpu") {
+      const value = argv[i + 1];
+      if (value === undefined || value.trim() === "") {
+        throw new CliError(2, "--gpu takes high-performance, low-power, or part of an adapter name (nvidia, 4090, intel)");
+      }
+      gpu = value;
+      i++;
+      continue;
+    }
+    if (arg === "--chrome-arg") {
+      const value = argv[i + 1];
+      if (value === undefined || !value.startsWith("--")) {
+        throw new CliError(2, "--chrome-arg takes one Chrome switch, e.g. --chrome-arg --use-angle=d3d11");
+      }
+      chromeArgs.push(value);
+      i++;
+      continue;
+    }
     if (arg === "--deadline") {
       const ms = Number(argv[i + 1]);
       if (!Number.isInteger(ms) || ms < 1000) {
@@ -81,7 +105,7 @@ export function extractGlobals(argv: string[]): { globals: Globals; rest: string
     }
     rest.push(arg);
   }
-  return { globals: { profile, headless, json, deadlineMs, batch: false }, rest };
+  return { globals: { profile, headless, gpu, chromeArgs, json, deadlineMs, batch: false }, rest };
 }
 
 /** Removes `name` from args; true when it was there. */
@@ -139,11 +163,19 @@ export function deadlineFor(c: Cmd, explicit?: number): number {
  * is up, silently.
  */
 export function modeNoteText(
-  run: { profile: string; headless: boolean },
-  opts: { headless: boolean; explicit?: boolean },
+  run: { profile: string; headless: boolean; gpu?: string | undefined },
+  opts: { headless: boolean; explicit?: boolean; gpu?: string | undefined },
 ): string | null {
-  if (opts.explicit !== true || run.headless === opts.headless) return null;
-  return `note: reusing the running ${run.headless ? "headless" : "headed"} daemon for "${run.profile}" — \`bx --profile ${run.profile} stop\` first to change mode\n`;
+  const stop = `\`bx --profile ${run.profile} stop\` first`;
+  let note = "";
+  if (opts.explicit === true && run.headless !== opts.headless) {
+    note += `note: reusing the running ${run.headless ? "headless" : "headed"} daemon for "${run.profile}" — ${stop} to change mode\n`;
+  }
+  if (opts.gpu !== undefined && opts.gpu !== run.gpu) {
+    const current = run.gpu === undefined ? "with no --gpu" : `with --gpu ${run.gpu}`;
+    note += `note: the running daemon for "${run.profile}" started ${current} — ${stop} to change GPU\n`;
+  }
+  return note === "" ? null : note;
 }
 
 /** The CLIENT_HEADER value: who is driving the daemon, for /debug. */

@@ -64,7 +64,7 @@ internal static partial class Program
                 profile = args[++i];
                 continue;
             }
-            if (arg == "--deadline")
+            if (arg == "--deadline" || arg == "--gpu" || arg == "--chrome-arg")
             {
                 i++;
                 continue;

@@ -1,5 +1,20 @@
 # Updates
 
+## 2026-11-20 — `--gpu`: pin a profile's Chrome to one GPU (Windows)
+From 3d-movie-1: with the Intel UHD 770 enumerated first (Remote Desktop), every bx Chrome put WebGL on the
+iGPU and its film renderer refused to run. New global `--gpu high-performance|low-power|<part of a name>`
+(default `BX_GPU`) reads the adapters from DXGI at every launch (PowerShell, ~0.8 s, only when set) and
+passes `--use-adapter-luid=<high>,<low>`; a name that matches nothing fails the launch and lists the
+adapters. `--chrome-arg <switch>` (repeatable) and `BX_CHROME_ARGS` pass any other switch. `bx status` and
+the run file show it; a different `--gpu` against a running daemon prints a note. Proven on fresh profiles
+with `bx js` reading UNMASKED_RENDERER_WEBGL: `--gpu intel` moves headed WebGL onto the UHD 770, and
+`high-performance` / `nvidia` / `4090` put it on the RTX 4090, headed and headless. The Intel-first state
+didn't reproduce during the test (Chrome picked the 4090 on its own), so the pin is proven by forcing the
+other way. bx.exe rebuilt and installed (the front door skips the new flags' values); skill reinstalled.
+Touched: src/daemon/gpu.ts, src/daemon/session.ts, src/daemon/daemon.ts, src/argv/parse.ts, src/argv/serve.ts,
+src/argv/format.ts, src/argv/usage.ts, src/client.ts, src/cli.ts, src/protocol.ts, dotnet/bx/Program.cs,
+skill/SKILL.md, tests/gpu.test.ts, tests/argv.test.ts, cliffnotes.md, decisions.md
+
 ## 2026-11-09 — cx stopped at the gate; the subagent wait cap went into the Claude setup instead
 Sal: "do all 3" (the three picks in the cx plan). cx gets no trial and no crew: the plan
 is marked done and the crew plan abandoned. The finding that did pay, cold subagent

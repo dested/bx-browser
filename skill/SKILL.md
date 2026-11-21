@@ -119,6 +119,15 @@ first use, one per profile. Every command runs under a deadline (10s, or
 <step>` instead of hanging. A crashed browser relaunches on the next command
 (old tab ids then answer `no_page`).
 
+**WebGL on the wrong GPU (Windows, iGPU + discrete card):** Chrome puts all
+WebGL on one adapter, and `powerPreference` can't move it. Start the daemon
+with `--gpu high-performance` (or `--gpu nvidia`, `--gpu 4090`, any part of
+the adapter name; `low-power` for the iGPU): bx pins Chrome with
+`--use-adapter-luid`, read from DXGI at every launch. It applies only when that
+command starts the daemon, so `bx --profile <p> stop` first; `bx status` shows
+the adapter. `BX_GPU` sets a default; `--chrome-arg <switch>` (repeatable) or
+`BX_CHROME_ARGS` passes any other Chrome switch.
+
 On Windows, `bx` may be `bx.exe`, a native front door that answers in ~25 ms
 and prints exactly what the Bun CLI would; commands it can't serve (stdin,
 `agent`, `run`, `gc`…) hand off to Bun transparently. Nothing changes for you.

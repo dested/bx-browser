@@ -111,6 +111,8 @@ export function renderStatus(s: StatusResult): string {
   const lines = [
     `profile   ${s.profile}${s.headless ? " (headless)" : ""}`,
     `browser   ${s.browserRunning ? `running, up ${fmtDuration(s.uptimeMs)}` : "not running"}`,
+    ...(s.gpu ? [`gpu       ${s.gpu.requested} → ${s.gpu.adapter === null ? "resolved at launch" : `${s.gpu.adapter} (${s.gpu.arg ?? ""})`}`] : []),
+    ...(s.chromeArgs ? [`chrome    ${s.chromeArgs.join(" ")}`] : []),
     `recording ${s.recording ?? "none"}`,
     ...(s.relaunches > 0 ? [`relaunched ${s.relaunches}× after the browser closed`] : []),
     `tabs      ${s.pages.length}`,

@@ -14,7 +14,16 @@ import { CliError } from "./argv/errors.ts";
 import { type ArgvEnv, extractGlobals, type Globals, repairMsysArgs, takeFlag, takeOption, wantsHelp } from "./argv/parse.ts";
 import { USAGE } from "./argv/usage.ts";
 import { out, printJson, reportFailure, reportTiming, runVerb, type VerbIO } from "./argv/verbs.ts";
-import { cmd, isAlive, listProfiles, readRunFile, setClientVia, stopAllDaemons, stopDaemon } from "./client.ts";
+import {
+  cmd,
+  isAlive,
+  listProfiles,
+  readRunFile,
+  setClientVia,
+  setLaunchPrefs,
+  stopAllDaemons,
+  stopDaemon,
+} from "./client.ts";
 import { splitScript, splitWords } from "./script.ts";
 import type { AgentModel, AgentReport, AgentRunOptions } from "./protocol.ts";
 
@@ -332,6 +341,7 @@ async function main(argv: string[]): Promise<number> {
 async function runOne(g: Globals, command: string, args: string[]): Promise<number> {
   startedAt = performance.now();
   setClientVia(command);
+  setLaunchPrefs({ gpu: g.gpu, chromeArgs: g.chromeArgs });
   let code: number;
   try {
     code = await dispatch(g, command, args);

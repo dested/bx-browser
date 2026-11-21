@@ -1,7 +1,7 @@
 // bx daemon: one process per profile, holds the browser, speaks localhost HTTP.
 // Started detached by the CLI; stdout is redirected to ~/.bx/logs/<profile>.log.
 //
-//   node src/daemon/daemon.ts --profile <name> [--headless]
+//   node src/daemon/daemon.ts --profile <name> [--headless] [--gpu <pref>] [--chrome-arg <switch>]...
 //
 // Runtime-neutral on purpose (node:http, node:fs — no Bun.* APIs): Playwright
 // cannot drive Chrome from Bun, so the daemon must be able to run under Node.
@@ -75,22 +75,30 @@ const CONTENT_TYPES: Record<string, string> = {
   ".png": "image/png",
 };
 
-function parseArgs(argv: string[]): { profile: string; headless: boolean } {
+function parseArgs(argv: string[]): { profile: string; headless: boolean; gpu?: string; chromeArgs: string[] } {
   let profile = "default";
   let headless = false;
+  let gpu: string | undefined;
+  const chromeArgs: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--profile") {
-      const next = argv[i + 1];
-      if (next !== undefined) {
-        profile = next;
-        i++;
-      }
-    } else if (arg === "--headless") {
+    const next = argv[i + 1];
+    if (arg === "--headless") {
       headless = true;
+    } else if (next === undefined) {
+      continue;
+    } else if (arg === "--profile") {
+      profile = next;
+      i++;
+    } else if (arg === "--gpu") {
+      gpu = next;
+      i++;
+    } else if (arg === "--chrome-arg") {
+      chromeArgs.push(next);
+      i++;
     }
   }
-  return { profile, headless };
+  return gpu === undefined ? { profile, headless, chromeArgs } : { profile, headless, gpu, chromeArgs };
 }
 
 function log(msg: string): void {
@@ -195,7 +203,7 @@ function withDeadline<T>(work: Promise<T>, ms: number, tracker: { label: string 
   return Promise.race([work, expired]).finally(() => clearTimeout(timer));
 }
 
-const { profile, headless } = parseArgs(process.argv.slice(2));
+const { profile, headless, gpu, chromeArgs } = parseArgs(process.argv.slice(2));
 const bxDir = path.join(os.homedir(), BX_DIR_NAME);
 const runFile = path.join(bxDir, RUN_DIR, `${profile}.json`);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -211,7 +219,7 @@ void pruneSnaps(path.join(bxDir, SNAPS_DIR)).then((r) => {
 });
 
 const token = randomBytes(24).toString("hex");
-const session = new Session({ profile, headless });
+const session = new Session(gpu === undefined ? { profile, headless, chromeArgs } : { profile, headless, gpu, chromeArgs });
 const journal = new Journal();
 const bootAt = Date.now();
 
@@ -437,7 +445,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       sendJson(res, fail({ code: "bad_request", message: "body is not valid JSON" }), 400);
       return;
     }
-    sendJson(res, await serveArgv(body, { profile, headless, runCmd }));
+    sendJson(res, await serveArgv(body, { profile, headless, gpu, runCmd }));
     return;
   }
 
@@ -546,6 +554,8 @@ const run: RunFile = {
   token,
   headless,
   startedAt: new Date().toISOString(),
+  ...(gpu !== undefined ? { gpu } : {}),
+  ...(chromeArgs.length > 0 ? { chromeArgs } : {}),
 };
 await writeFile(runFile, JSON.stringify(run, null, 2));
 session.prewarm();
@@ -557,4 +567,8 @@ process.on("SIGTERM", () => {
   void shutdown("SIGTERM");
 });
 
-log(`bx daemon listening on 127.0.0.1:${port} profile=${profile} headless=${headless}`);
+log(
+  `bx daemon listening on 127.0.0.1:${port} profile=${profile} headless=${headless}` +
+    (gpu !== undefined ? ` gpu=${gpu}` : "") +
+    (chromeArgs.length > 0 ? ` chrome-args=${chromeArgs.join(" ")}` : ""),
+);

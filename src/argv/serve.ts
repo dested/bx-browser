@@ -20,6 +20,7 @@ import { isServed, reportFailure, reportTiming, runVerb, type VerbIO } from "./v
 export interface ArgvDeps {
   profile: string;
   headless: boolean;
+  gpu?: string | undefined; // the --gpu the daemon was started with
   /**
    * Runs one /cmd body exactly as POST /cmd does (schema check, journal,
    * deadline, log line) and returns its envelope.
@@ -80,8 +81,8 @@ export async function serveArgv(body: unknown, deps: ArgvDeps): Promise<ArgvResp
     elapsedMs: () => Math.round(performance.now() - startedAt),
     send: async <T>(c: Cmd, globals: Globals): Promise<CmdResult<T>> => {
       const note = modeNoteText(
-        { profile: deps.profile, headless: deps.headless },
-        { headless: globals.headless ?? false, explicit: globals.headless !== undefined },
+        { profile: deps.profile, headless: deps.headless, gpu: deps.gpu },
+        { headless: globals.headless ?? false, explicit: globals.headless !== undefined, gpu: globals.gpu },
       );
       if (note !== null) stderr += note;
       const tag = encodeClientTag({

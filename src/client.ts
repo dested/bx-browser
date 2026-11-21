@@ -80,7 +80,10 @@ function toRunFile(v: unknown): RunFile | null {
   ) {
     return null;
   }
-  return { profile, pid, port, token, headless, startedAt };
+  const run: RunFile = { profile, pid, port, token, headless, startedAt };
+  if (typeof v.gpu === "string") run.gpu = v.gpu;
+  if (Array.isArray(v.chromeArgs)) run.chromeArgs = v.chromeArgs.filter((a): a is string => typeof a === "string");
+  return run;
 }
 
 export function readRunFile(profile: string): RunFile | null {
@@ -128,8 +131,32 @@ function rotateLog(logPath: string): void {
 }
 
 function modeNote(existing: RunFile, opts: { headless: boolean; explicit?: boolean }): void {
-  const note = modeNoteText(existing, opts);
+  const note = modeNoteText(existing, { ...opts, gpu: launchPrefs.gpu });
   if (note !== null) process.stderr.write(note);
+}
+
+/** --gpu / --chrome-arg from this command line; only a daemon this process starts uses them. */
+let launchPrefs: { gpu?: string | undefined; chromeArgs: string[] } = { chromeArgs: [] };
+
+export function setLaunchPrefs(prefs: { gpu?: string | undefined; chromeArgs: string[] }): void {
+  launchPrefs = prefs;
+}
+
+/**
+ * The daemon argv for GPU and extra Chrome switches: the command line's
+ * --gpu wins over BX_GPU; BX_CHROME_ARGS (whitespace-separated) comes before
+ * any --chrome-arg, so a flag can override an env switch.
+ */
+export function launchArgs(
+  prefs: { gpu?: string | undefined; chromeArgs: string[] },
+  env: { BX_GPU?: string | undefined; BX_CHROME_ARGS?: string | undefined },
+): string[] {
+  const out: string[] = [];
+  const gpu = prefs.gpu ?? (env.BX_GPU?.trim() || undefined);
+  if (gpu !== undefined) out.push("--gpu", gpu);
+  const fromEnv = (env.BX_CHROME_ARGS ?? "").split(/\s+/).filter((a) => a.startsWith("--"));
+  for (const arg of [...fromEnv, ...prefs.chromeArgs]) out.push("--chrome-arg", arg);
+  return out;
 }
 
 export async function ensureDaemon(
@@ -164,7 +191,14 @@ export async function ensureDaemon(
     // real leak from garbage that simply hasn't been collected yet.
     const proc = spawn(
       "node",
-      ["--expose-gc", entry, "--profile", profile, ...(opts.headless ? ["--headless"] : [])],
+      [
+        "--expose-gc",
+        entry,
+        "--profile",
+        profile,
+        ...(opts.headless ? ["--headless"] : []),
+        ...launchArgs(launchPrefs, { BX_GPU: process.env.BX_GPU, BX_CHROME_ARGS: process.env.BX_CHROME_ARGS }),
+      ],
       { detached: true, stdio: ["ignore", fd, fd], windowsHide: true },
     );
     proc.unref();
