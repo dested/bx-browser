@@ -1,196 +1,277 @@
+@import "@fontsource-variable/archivo/wdth.css";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+@import "@fontsource/ibm-plex-mono/latin-500.css";
+@import "@fontsource/ibm-plex-mono/latin-600.css";
+@import "tailwindcss";
+
 /*
- * No slop. Not a design system, not a framework — one small stylesheet that
- * makes plain semantic HTML read like a document: a centered column, room to
- * breathe, classic bordered tables, blue links, a little green. The point is
- * honesty, the same thing bx ships. Header, subheader, eyebrow, numbers. Done.
+ * bx.dested.com. One theme, light. The idea is "lines, not pages": what bx
+ * prints is a short paper slip, what it replaces is a stack of pages. Pine
+ * green blocks, white paper, black ink. Green and red mean what they mean in
+ * bx's own output (✓ and ✗) and nothing else.
  */
 
-body {
-  max-width: 44em;
-  margin: 3em auto;
-  padding: 0 1.6em;
-  line-height: 1.65;
-  color: #1a1a1a;
-  background: #ffffff;
+@theme {
+  --font-sans: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+
+  --color-pine: #07663a;
+  --color-pine-deep: #05502d;
+  --color-leaf: #087f45;
+  --color-mint: #cdeedb;
+  --color-ink: #000000;
+  --color-ground: #e9edea;
+  --color-paper: #ffffff;
+  --color-fail: #d92d20;
+  --color-warn: #a86200;
+  --color-dim: #4b554f;
+  --color-rule: #c5cec8;
+  --color-sheet: #cbd3cd;
 }
 
-h1 {
-  margin: 0 0 0.1em;
-  font-size: 2.4em;
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-padding-top: 1.5rem;
+  }
+
+  body {
+    background: var(--color-ground);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 1.0625rem;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  :focus-visible {
+    outline: 3px solid currentColor;
+    outline-offset: 3px;
+  }
+
+  ::selection {
+    background: var(--color-pine);
+    color: #fff;
+  }
+
+  code {
+    font-family: var(--font-mono);
+    font-size: 0.88em;
+  }
 }
 
-h2 {
-  margin: 2.2em 0 0.5em;
-  line-height: 1.3;
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
 }
 
-h3 {
-  margin: 1.9em 0 0.4em;
+/* Type: one family, three widths. Expanded for the mark, wide for headings. */
+.wordmark {
+  font-stretch: 125%;
+  font-weight: 900;
+  letter-spacing: -0.045em;
+  line-height: 1;
 }
 
-p,
-ul,
-pre,
-table {
-  margin: 0.95em 0;
+.display {
+  font-stretch: 112%;
+  font-weight: 800;
+  letter-spacing: -0.024em;
+  line-height: 1;
+  text-wrap: balance;
 }
 
-ul {
-  padding-left: 1.4em;
+.lede {
+  font-size: 1.1875rem;
+  line-height: 1.55;
 }
 
-li {
-  margin: 0.3em 0;
+.prose-col > p + p {
+  margin-top: 1em;
 }
 
-hr {
-  margin: 3em 0;
-  border: 0;
-  border-top: 1px solid #cccccc;
+.prose-col code,
+.note code {
+  background: rgb(0 0 0 / 0.07);
+  padding: 0.08em 0.3em;
+  border-radius: 3px;
 }
 
-a {
-  color: #0645ad;
+.on-pine code {
+  background: rgb(255 255 255 / 0.16);
 }
 
-code {
-  font-family: ui-monospace, "Courier New", monospace;
+a.link {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
 }
 
-pre {
-  border: 1px solid #cccccc;
-  background: #f6f6f6;
-  padding: 0.85em 1em;
-  overflow-x: auto;
-  line-height: 1.5;
+a.link:hover {
+  text-decoration-thickness: 3px;
 }
 
-table {
+/* A slip: one tool reply, printed. The torn edge marks where the output ends. */
+.slip-wrap {
+  filter: drop-shadow(0 1px 0 rgb(0 0 0 / 0.14)) drop-shadow(0 16px 22px rgb(0 0 0 / 0.16));
+}
+
+.slip {
+  --tooth: 12px;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.62;
+  padding: 1.05rem 1.15rem calc(1.05rem + var(--tooth) / 2);
+  mask:
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / var(--tooth) 51% repeat-x,
+    linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth) / 2) no-repeat;
+}
+
+.slip .ln {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-height: 1.62em;
+}
+
+.slip .cmd {
+  font-weight: 600;
+  padding-left: 2ch;
+  text-indent: -2ch;
+}
+
+.slip .cmd + .ln:not(.cmd),
+.slip .ln:not(.cmd) + .cmd {
+  margin-top: 0.15em;
+}
+
+.slip .perf {
+  margin: 0.7rem -1.15rem;
+  border-top: 2px dashed var(--color-rule);
+}
+
+.slip .total {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.75rem;
+  padding-top: 0.6rem;
+  border-top: 2px dashed var(--color-rule);
+  font-weight: 600;
+}
+
+.ok {
+  color: var(--color-leaf);
+}
+
+.bad {
+  color: var(--color-fail);
+}
+
+.warn {
+  color: var(--color-warn);
+}
+
+.faint {
+  color: var(--color-dim);
+}
+
+/* The hero session prints once on load. Reduced motion shows it finished. */
+@media (prefers-reduced-motion: no-preference) {
+  .print [data-t] {
+    opacity: 0;
+    animation: print 1ms linear forwards;
+    animation-delay: calc(var(--t) * 1ms);
+  }
+
+  .print .shot[data-t] {
+    animation-duration: 220ms;
+    animation-timing-function: ease-out;
+  }
+}
+
+@keyframes print {
+  to {
+    opacity: 1;
+  }
+}
+
+/* A stack of printed pages, seen edge on. One sheet per --pitch. */
+.stack {
+  --pitch: 3px;
+  height: calc(var(--pages) * var(--pitch));
+  min-height: 2px;
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--color-paper) 0 calc(var(--pitch) - 1px),
+    var(--color-sheet) calc(var(--pitch) - 1px) var(--pitch)
+  );
+  box-shadow:
+    0 1px 0 rgb(0 0 0 / 0.14),
+    0 10px 18px rgb(0 0 0 / 0.1);
+}
+
+@media (max-width: 640px) {
+  .stack {
+    --pitch: 2px;
+  }
+}
+
+.stack.is-bx {
+  background: var(--color-pine);
+}
+
+table.figures {
+  font-variant-numeric: tabular-nums;
   border-collapse: collapse;
+  width: 100%;
 }
 
-th,
-td {
-  border: 1px solid #999999;
-  padding: 6px 12px;
+table.figures th,
+table.figures td {
+  padding: 0.55rem 0.9rem;
+  text-align: right;
+  border-bottom: 1px solid var(--color-rule);
+  white-space: nowrap;
+}
+
+table.figures th:first-child,
+table.figures td:first-child {
   text-align: left;
-  vertical-align: top;
+  padding-left: 0;
 }
 
-th {
-  background: #eeeeee;
+table.figures thead th {
+  font-weight: 600;
+  vertical-align: bottom;
+  white-space: normal;
+  line-height: 1.25;
+  border-bottom: 2px solid var(--color-ink);
 }
 
-.eyebrow {
-  margin: 2.6em 0 -0.3em;
-  color: #777777;
-  font-size: 0.82em;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+table.figures td.is-bx,
+table.figures th.is-bx {
+  color: var(--color-pine);
+  font-weight: 700;
 }
 
-.bx {
-  color: #0a7d34;
+pre.code {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.62;
+  background: var(--color-ink);
+  color: #fff;
+  padding: 1.1rem 1.25rem;
+  overflow-x: auto;
 }
 
-.pass {
-  color: #0a7d34;
-  font-weight: bold;
+pre.code .k {
+  color: #8fe3b4;
 }
 
-.fail {
-  color: #c0392b;
-  font-weight: bold;
-}
-
-footer {
-  margin-top: 3em;
-  color: #555555;
-  font-size: 0.92em;
-}
-
-/* simple bar charts — the numbers, drawn, no library */
-.chart {
-  margin: 1.4em 0;
-}
-
-.chart h3 {
-  margin-bottom: 0.1em;
-}
-
-.chart-unit {
-  margin: 0 0 0.7em;
-  color: #777777;
-  font-size: 0.82em;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-table.bars {
-  width: 100%;
-}
-
-table.bars td {
-  border: none;
-  padding: 3px 0;
-  vertical-align: middle;
-}
-
-td.bar-label {
-  white-space: nowrap;
-  padding-right: 1em;
-  color: #444444;
-}
-
-td.bar-cell {
-  width: 100%;
-}
-
-.bar-track {
-  height: 1.15em;
-  background: #eeeeee;
-  border: 1px solid #cccccc;
-}
-
-.bar-fill {
-  height: 100%;
-  background: #999999;
-}
-
-.bar-fill.good {
-  background: #0a7d34;
-}
-
-.bar-fill.bad {
-  background: #c0392b;
-}
-
-td.bar-value {
-  white-space: nowrap;
-  padding-left: 1em;
-  font-family: ui-monospace, "Courier New", monospace;
-  font-size: 0.9em;
-}
-
-/* real bx-snap screenshots, clipped to their content */
-figure {
-  margin: 1.5em 0;
-}
-
-.shot {
-  height: 150px;
-  overflow: hidden;
-  border: 1px solid #999999;
-}
-
-.shot img {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-figcaption {
-  margin-top: 0.45em;
-  color: #777777;
-  font-size: 0.88em;
+pre.code .s {
+  color: #ffd98a;
 }

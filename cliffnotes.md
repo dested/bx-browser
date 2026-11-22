@@ -75,9 +75,17 @@ tests/observe.test.ts    ring wrap, tab filter, net entry lifecycle (no browser)
 tests/maintenance.test.ts  doctor/gc incl. junction safety (no browser)
 tests/gpu.test.ts    --gpu adapter parsing/choice, daemon launch argv (no browser, no DXGI)
 tests/script.test.ts, tests/target.test.ts  batch splitting, parseTarget (no browser)
-site/                bx.dested.com landing — plain "no-slop" HTML: App.tsx is one
-                     self-contained semantic doc + ~40-line index.css (no Tailwind,
-                     no demos). Vite+React shell only.
+site/                bx.dested.com landing ("lines, not pages"; plans/2026-11-10-site-launch.md
+                     has the visual system and where every number comes from). Vite + React +
+                     Tailwind v4, prerendered at build and hydrated.
+  src/App.tsx        section order only
+  src/components/    Hero (printing session), Evidence (turn cost, page stacks, the four
+                     replies, call strips), Product (flow replay, how it works, extras),
+                     Closing (limits, install, footer), Slip (a printed reply), CopyButton
+  src/data/          session.ts (hero capture), bench.ts (head-to-head numbers),
+                     replies.ts (verbatim tool replies, flow + replay); skill-source.ts is generated
+  src/index.css      @theme tokens + the slip, stack and print-animation classes
+  og.html, src/og.tsx  dev-only social card; public/og.png is a 1200x630 screenshot of it
 Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don't hand-edit)
 ```
 
@@ -226,7 +234,11 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
   bench, skill, bx.dested.com. Real-time-game driving live-proven (SceneBeans
   Round 4 win $0.16; fixture-game agent win on Haiku $0.037).
 - npm: publishes as `bx-browser` (bin `bx`); `bx install-skill` copies
-  skill/SKILL.md to ~/.claude/skills/bx. Site build snapshots the skill via
-  site/scripts/gen-skill.ts → src/data/skill-source.ts (SkillModal shows it).
+  skill/SKILL.md to ~/.claude/skills/bx. ⚠ npm still has 0.1.0 from 2026-08-07: publish
+  before pointing anyone at `bun add -g bx-browser`. Site build snapshots the skill via
+  site/scripts/gen-skill.ts → src/data/skill-source.ts (nothing imports it today).
+- Site dev: `bun run dev` in site/ (portless, name "bx"), or `bunx vite --port 7310` for a
+  plain http://127.0.0.1:7310. Every number and transcript on the page is captured output;
+  change one only with its source (see the plan above).
 - v2 planned: playwright-crx bridge extension for daily-driver Chrome profiles
   (see decisions.md) and `bx watch`.

@@ -15,6 +15,17 @@ Touched: src/daemon/gpu.ts, src/daemon/session.ts, src/daemon/daemon.ts, src/arg
 src/argv/format.ts, src/argv/usage.ts, src/client.ts, src/cli.ts, src/protocol.ts, dotnet/bx/Program.cs,
 skill/SKILL.md, tests/gpu.test.ts, tests/argv.test.ts, cliffnotes.md, decisions.md
 
+## 2026-11-10 — Site rebuilt for a public launch: "lines, not pages"
+Sal: the plain page is terrible; make one that sells bx for Reddit, Hacker News and X. New `site/`: a pine
+and paper printout look, a hero session that prints beside the page it drove, the head-to-head numbers from
+the 2026-11-09 bench as stacks of printed pages, the same click as four tools reply (verbatim), a real flow
+replay, how it works, and nine limits from the audits. Social card at `site/public/og.png`. README and
+`package.json` pointed at the wrong repo and described refs as going stale on navigation: fixed. Checked at
+1280 and 390 px, build and tsc clean, hydration clean, and the Drydock Dockerfile built and served it locally.
+Deployed 2026-11-21. Five things still block the post (npm is at the August build; macOS untested; `bx agent`
+escalated to Sonnet in 3 of 3 runs): see plans/2026-11-10-site-launch.md, which also has draft posts. Board #693.
+Touched: site/**, README.md, package.json, cliffnotes.md, decisions.md, plans/2026-11-10-site-launch.md
+
 ## 2026-11-09 — cx stopped at the gate; the subagent wait cap went into the Claude setup instead
 Sal: "do all 3" (the three picks in the cx plan). cx gets no trial and no crew: the plan
 is marked done and the crew plan abandoned. The finding that did pay, cold subagent

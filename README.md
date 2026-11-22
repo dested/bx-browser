@@ -1,8 +1,19 @@
-# claude-browser (`bx`)
+# bx
 
-Purpose-built browser automation for Claude Code — a CLI over playwright-core
-and real Chrome that replaces the Claude in Chrome extension for driving your
-own apps.
+The browser tool that answers in lines, not pages. bx is a command line over
+real Chrome (playwright-core underneath), built for Claude Code and any agent
+that can run a shell command. Every read is capped where it is produced, every
+action replies with what it changed, and a path that worked replays without a
+model.
+
+Site, with the head-to-head numbers and captured output: [bx.dested.com](https://bx.dested.com)
+
+```
+$ bx click "Sign in"
+✓ clicked "Sign in"
+→ http://127.0.0.1:54166/fixture/#/tasks — TaskBox
+dom +14 −7
+```
 
 Four principles:
 
@@ -51,15 +62,17 @@ controls. Unset it to stay on the subscription.
 From a checkout instead:
 
 ```bash
-git clone https://github.com/dested/claude-browser
-cd claude-browser
+git clone https://github.com/dested/bx-browser
+cd bx-browser
 bun install
 bun link          # puts `bx` on your PATH
 bx install-skill
 ```
 
-Requires Google Chrome installed (bx drives the real binary, not a bundled
-Chromium). The first `bx open` in a profile launches a fresh Chrome with an empty
+Requires Bun, Node 22.18 or newer (the daemon runs under Node), and Google
+Chrome installed (bx drives the real binary, not a bundled Chromium). Built and
+used daily on Windows and WSL; macOS and Linux run the same code and have seen
+far less use. The first `bx open` in a profile launches a fresh Chrome with an empty
 user-data-dir under `~/.bx/profiles/<name>` — sign in to whatever you need once,
 by hand; the session persists across runs.
 
@@ -94,11 +107,14 @@ $ bx expect text "Welcome back"
 ✓ expect text "Welcome back"
 ```
 
-Refs come from the last `els` scan and go stale on navigation by design —
-re-run `els`, or pass text (`bx click "New invoice"`) which survives re-renders.
-Targets resolve as: a number is a ref; a string starting with `#`, `.`, `[`,
-`//`, `css=`, `xpath=` is a selector; anything else is text matched against
-`data-testid`, role+name, label, placeholder, then visible text.
+A ref names the element itself: it survives later `els` scans and goes stale
+only when that element leaves the page. Text targets (`bx click "New invoice"`)
+survive re-renders too. Targets resolve as: `@3` or a bare number that is a live
+ref; a string starting with `#`, `.`, `[`, `//`, `css=`, `xpath=` is a selector;
+anything else is text, ranked exact name, exact text, prefix, substring among
+visible elements. A tie answers `ambiguous` with the candidates instead of
+guessing. Every action reports what changed (url, title, dialog, `dom +N −M`,
+focus, a new tab), so a follow-up `els` is rarely needed.
 
 ## Flows
 
@@ -145,8 +161,8 @@ bx agent "win Bee Dodge" --url https://app.localhost \
 A headless Claude Agent SDK session drives bx's verbs on Haiku by default. On
 the first failure it escalates once to Sonnet, which is better at repair and
 indirection; the tier that produced the result is reported. With `--opus` a
-failed Sonnet attempt escalates one final time to **Opus 4.8** — opt-in only,
-for complex flows (long multi-page journeys, hard canvas work) at ~5× Sonnet
+failed Sonnet attempt escalates one final time to **Opus 5.5** — opt-in only,
+for complex flows (long multi-page journeys, hard canvas work) at ~2× Sonnet
 cost. `--model opus` starts there directly. Every run writes a turn-by-turn
 transcript to `~/.bx/agent-runs/` and a failed run's report says where it got
 stuck; `--verbose` streams the drive live, `--max-turns <n>` raises the
@@ -213,7 +229,8 @@ bx record start checkout-bug
 bx record stop
 ```
 
-Chrome records video; bx pipes the webm through
+bx streams one tab's frames out of Chrome into ffmpeg without restarting the
+browser (about 150 ms to start), then pipes the webm through
 [`video-to-prompt`](https://github.com/dested/video-to-prompt) inside a harness
 page in the browser it already controls, and writes an agent-ready package to
 `recordings/<slug>/`: deduped keyframes, 3×3 contact sheets, and a `report.md`
@@ -224,7 +241,7 @@ transcript, so the report reads as a narrated walkthrough.
 ## Claude Code integration
 
 ```bash
-cp -r skill ~/.claude/skills/bx
+bx install-skill   # copies skill/SKILL.md to ~/.claude/skills/bx
 ```
 
 The skill teaches the verbs, the target syntax, and — importantly — when to

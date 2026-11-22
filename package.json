@@ -7,7 +7,7 @@
   "homepage": "https://bx.dested.com",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dested/claude-browser.git"
+    "url": "git+https://github.com/dested/bx-browser.git"
   },
   "keywords": ["claude-code", "browser-automation", "playwright", "agent", "cli"],
   "bin": {

@@ -7,19 +7,20 @@ import tailwindcss from "@tailwindcss/vite";
 /**
  * Renders the page into index.html at build time, so the HTML that ships
  * carries the real copy (crawlers, no-JS readers) instead of an empty div.
- * The client mounts with createRoot, which replaces this markup outright —
- * no hydration, so no mismatch when prefers-reduced-motion differs.
+ * The client hydrates it (main.tsx), so nothing the page renders may depend
+ * on the browser: motion preferences are handled in CSS only.
  */
 function prerender(): Plugin {
   return {
     name: "bx-prerender",
     apply: "build",
     async transformIndexHtml(html) {
-      const [{ renderToStaticMarkup }, { App }] = await Promise.all([
+      const [{ renderToString }, { StrictMode }, { App }] = await Promise.all([
         import("react-dom/server"),
+        import("react"),
         import("./src/App"),
       ]);
-      const markup = renderToStaticMarkup(createElement(App));
+      const markup = renderToString(createElement(StrictMode, null, createElement(App)));
       return html.replace('<div id="root"></div>', `<div id="root">${markup}</div>`);
     },
   };

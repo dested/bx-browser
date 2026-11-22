@@ -15,6 +15,17 @@ bug being fixed.
 bx.exe (the daemon would depend on a built exe; PowerShell is always there). `--force_high_performance_gpu`
 was not tested: the Intel-first state didn't reproduce, and the LUID pin holds whatever the OS order is.
 
+## 2026-11-10 — The site sells with captured evidence, not plain HTML and not the Claude in Chrome race
+
+**Why:** Sal rejected the plain "no-slop" page (2026-08-14) as unsellable for a public launch. The field
+moved since August: CLI + daemon + skill is now what every rival ships, so "not MCP" and "not screenshots"
+no longer set bx apart. What does is measured in the 2026-11-09 bench: every read is capped and every action
+replies with what it changed. The page leads with that, shows verbatim output from all five tools, and lists
+bx's own limits, because a Hacker News reader checks claims.
+**Rejected:** keeping the August race against Claude in Chrome as the centrepiece (one run, before that
+product's GA); quoting the agent bench's "12 of 12 on Haiku" (three of three runs escalated on 2026-11-10);
+a dark terminal look (the house rule is one theme, and near-black with green is what every CLI site does).
+
 ## 2026-11-02 — Chrome always launches with its sandbox on
 
 **Why:** Playwright passes --no-sandbox unless `chromiumSandbox: true`, and bx points a
