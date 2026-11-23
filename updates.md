@@ -1,5 +1,16 @@
 # Updates
 
+## 2026-11-22 — Recording: a frame bigger than the recording no longer kills the encode (Mac mini, -22)
+From the clever lead: on the Mac mini, `record stop` failed with `libvpx-vp9 … -22 (Invalid argument) | Nothing
+was written` after `--follow` moved to a new tab. Cause: headed Chrome on a retina Mac returns the start/follow
+screenshot (`Page.captureScreenshot`, clip 1280x800, scale 1) at 2560x1600 even with devicePixelRatio 1;
+when it beats the first screencast frame it reaches ffmpeg, and `pad=1280:800` refuses a bigger input, so
+the encoder never opens. A race, so it was flaky by flow. VP8 fails the same way. The filter now scales any
+frame bigger than the recording size down (aspect kept) before the pad (`frameFilter`); smaller frames are
+untouched. A stop with no frame says "no frame reached the recording before stop" instead of ffmpeg's text,
+and an ffmpeg failure now quotes its first lines (the cause), not only the last three.
+Touched: src/daemon/screencast.ts, tests/encoder.test.ts, tests/screencast.test.ts, cliffnotes.md, updates.md
+
 ## 2026-11-20 — `--gpu`: pin a profile's Chrome to one GPU (Windows)
 From 3d-movie-1: with the Intel UHD 770 enumerated first (Remote Desktop), every bx Chrome put WebGL on the
 iGPU and its film renderer refused to run. New global `--gpu high-performance|low-power|<part of a name>`

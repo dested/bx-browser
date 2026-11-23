@@ -6,7 +6,7 @@
 
 import { expect, test } from "bun:test";
 
-import { FramePacer, FrameRing, vp8Args, webmCodec, type Frame } from "../src/daemon/screencast.ts";
+import { FramePacer, FrameRing, frameFilter, vp8Args, webmCodec, type Frame } from "../src/daemon/screencast.ts";
 
 test("the first frame writes nothing; it is held until the next one", () => {
   const pacer = new FramePacer(25);
@@ -65,7 +65,7 @@ test("a 10 s damage-only capture encodes to 10 s of video", () => {
 test("vp8Args pads odd viewports to even sizes and ends with the file", () => {
   const args = vp8Args("out.webm", { width: 1279, height: 801 });
   expect(args.at(-1)).toBe("out.webm");
-  expect(args).toContain("pad=1280:802:0:0:gray,crop=1280:802:0:0");
+  expect(args).toContain(frameFilter({ width: 1279, height: 801 }));
   expect(args).toContain("vp8");
 });
 

@@ -42,7 +42,7 @@ src/
     gpu.ts           --gpu: DXGI adapter lookup (PowerShell) → --use-adapter-luid, per launch
     record.ts        recording V1: start/stop/mark/save/status/distill, ring buffer, follow,
                      package (video.webm, transcript.txt, recording.json), background distill
-    screencast.ts    CDP Page.startScreencast per tab → paced frames → our own ffmpeg (VP8)
+    screencast.ts    CDP Page.startScreencast per tab → paced frames → our own ffmpeg (VP8, or VP9 on ffmpeg-1013)
     harness/harness.ts  browser-side: runs video-to-prompt distill() in-page
   flows/
     api.ts           flow() + FlowContext (what "bx/flow" resolves to)
@@ -67,6 +67,7 @@ tests/smoke.test.ts  live daemon suite (bun test), profile "bxtest"
 tests/flows.test.ts  synthesis + bx/flow-alias unit tests (no browser)
 tests/record.test.ts recording unit tests; BX_RECORD_LIVE=<p> adds live start/mark/save/follow/mp4
 tests/screencast.test.ts  frame pacing, ring caps (no browser)
+tests/encoder.test.ts  live encoder on Playwright's ffmpeg: mixed frame sizes, stop before any frame (skips without it)
 tests/argv.test.ts   argv core unit tests; BX_PARITY_PROFILE=<p> adds live bx.exe vs bun parity
 tests/actionLog.test.ts  action-log cap: absolute indexes across trims, recording hold (no browser)
 tests/resolve.test.ts    resolver scenarios in a real headless Chrome (re-runs itself under Node)
@@ -177,6 +178,9 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
   active tab with `--follow`) piped into our own ffmpeg. Every frame is captured
   (everyNthFrame 2 dropped single repaints); pacing to 25 fps happens downstream.
   A still page sends no frames, so start races a screenshot against the first.
+  Headed Chrome on a retina Mac returns that screenshot at 2x (2560x1600 for a
+  1280x800 clip, devicePixelRatio 1); the encoder's filter scales any frame
+  bigger than the recording size down, or `pad` fails with -22 and nothing is written.
   Never run Playwright's recordVideo or page.screencast on a recorded page.
 - Distill runs in the background after `record stop` (status lists it under
   `distilling`); `--distill` waits. Report wording says "action log", never

@@ -1,5 +1,5 @@
 // Recording capture core: CDP Page.startScreencast on one page, JPEG frames
-// piped into our own ffmpeg (Playwright's bundled build, VP8 webm). Nothing
+// piped into our own ffmpeg (Playwright's bundled build, VP8 or VP9 webm). Nothing
 // here relaunches or reconfigures the browser context, so tabs, typed values
 // and page ids survive a recording. Playwright's recordVideo and
 // page.screencast must never run on a page this captures.
@@ -225,12 +225,24 @@ function even(n: number): number {
 }
 
 /**
+ * The video filter: every frame lands top-left on a w x h gray canvas. A frame
+ * larger than the canvas is first scaled down to fit (aspect kept); a smaller one
+ * is left as is. Without the scale, one oversized frame fails `pad` with EINVAL and
+ * nothing is written. Headed Chrome on a retina Mac returns captureScreenshot at the
+ * display's backing scale (2560x1600 for a 1280x800 clip, devicePixelRatio 1), and
+ * that snapshot opens every stretch of video on a still page.
+ */
+export function frameFilter(size: { width: number; height: number }): string {
+  const w = even(size.width);
+  const h = even(size.height);
+  return `scale=w='min(${w},iw)':h='min(${h},ih)':force_original_aspect_ratio=decrease,pad=${w}:${h}:0:0:gray,crop=${w}:${h}:0:0`;
+}
+
+/**
  * recordVideo's VP8 settings, fed JPEGs over a pipe at a constant 25 fps.
  * One thread keeps up live; a ring encoded at save time gets more.
  */
 export function vp8Args(file: string, size: { width: number; height: number }, threads = 1, codec: WebmCodec = "vp8"): string[] {
-  const w = even(size.width);
-  const h = even(size.height);
   return [
     "-loglevel", "error",
     "-f", "image2pipe", "-avioflags", "direct", "-fpsprobesize", "0", "-probesize", "32", "-analyzeduration", "0",
@@ -238,7 +250,7 @@ export function vp8Args(file: string, size: { width: number; height: number }, t
     "-y", "-an", "-r", String(OUTPUT_FPS),
     "-c:v", codec === "vp9" ? "libvpx-vp9" : "vp8", "-qmin", "0", "-qmax", "50", "-crf", "8", "-deadline", "realtime", "-speed", "8",
     "-b:v", "1M", "-threads", String(threads),
-    "-vf", `pad=${w}:${h}:0:0:gray,crop=${w}:${h}:0:0`,
+    "-vf", frameFilter(size),
     file,
   ];
 }
@@ -262,6 +274,16 @@ export function webmCodec(ffmpegPath: string): WebmCodec {
   return codec;
 }
 
+/**
+ * ffmpeg's stderr cut to one line: its first two lines (the cause, e.g. a filter
+ * that refused a frame) and its last (how it ended), without repeats.
+ */
+export function ffmpegFailure(head: string, tail: string): string {
+  const lines = (text: string): string[] => text.split("\n").map((l) => l.trim()).filter((l) => l !== "");
+  const picked = [...lines(head).slice(0, 2), ...lines(tail).slice(-1)];
+  return [...new Set(picked)].join(" | ");
+}
+
 /** How often a live encoder writes out the held frame on a still page. */
 const TOP_UP_MS = 200;
 
@@ -277,7 +299,9 @@ export class Vp8Encoder {
   private readonly pacer = new FramePacer();
   private held: Buffer | null = null;
   private failed: string | null = null;
-  private stderr = "";
+  /** ffmpeg's first error lines name the cause; its last ones only say the task ended. */
+  private stderrHead = "";
+  private stderrTail = "";
   private readonly exited: Promise<number>;
   private readonly timer: ReturnType<typeof setInterval> | null;
 
@@ -293,7 +317,9 @@ export class Vp8Encoder {
       windowsHide: true,
     });
     this.proc.stderr?.on("data", (chunk: Buffer) => {
-      this.stderr = (this.stderr + chunk.toString()).slice(-2000);
+      const text = chunk.toString();
+      if (this.stderrHead.length < 2000) this.stderrHead = (this.stderrHead + text).slice(0, 2000);
+      this.stderrTail = (this.stderrTail + text).slice(-2000);
     });
     // EPIPE after ffmpeg died: the exit code and stderr carry the story.
     this.proc.stdin?.on("error", (err) => {
@@ -347,14 +373,25 @@ export class Vp8Encoder {
     });
   }
 
-  /** Pads the held frame out to `endAt` (Date.now()), closes stdin and waits for ffmpeg. */
+  /**
+   * Pads the held frame out to `endAt` (Date.now()), closes stdin and waits for ffmpeg.
+   * With no frame pushed at all, says so instead of ffmpeg's "Nothing was written".
+   */
   async close(endAt: number): Promise<void> {
     if (this.timer) clearInterval(this.timer);
-    if (this.held) this.write(this.held, this.pacer.finish(endAt / 1000));
+    if (this.held === null) {
+      this.kill();
+      await this.exited;
+      throw {
+        code: "internal",
+        message: `no frame reached the recording before stop, so ${this.file} has no video — is the recorded tab's window minimized or covered?`,
+      };
+    }
+    this.write(this.held, this.pacer.finish(endAt / 1000));
     this.proc.stdin?.end();
     const code = await this.exited;
     if (code !== 0 || this.failed !== null) {
-      const why = this.stderr.trim().split("\n").slice(-3).join(" | ") || this.failed || `exit ${code}`;
+      const why = ffmpegFailure(this.stderrHead, this.stderrTail) || this.failed || `exit ${code}`;
       throw { code: "internal", message: `ffmpeg failed writing ${this.file}: ${why}` };
     }
   }
