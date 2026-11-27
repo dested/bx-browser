@@ -30,6 +30,12 @@
   --ring 30`, act, `bx record save --last 5`, `bx record stop`. Live suite:
   `BX_RECORD_LIVE=<p> bun test tests/record.test.ts`. Needs Playwright's
   ffmpeg (auto-installed on first use).
+- **[medium] bx --chrome:** `bun test tests/chrome.test.ts` — 6 tests, ~6 s. Loads the extension into
+  Playwright's Chromium, lends its window, drives it through a real `chrome` daemon on relay port 7391.
+  Needs `~/.cache/ms-playwright/chromium-*` (full Chromium); skips without it. Run after touching
+  daemon/relay.ts, relayWire.ts or extension/. `BX_RELAY_LOG=1` traces every relayed command into
+  ~/.bx/logs/chrome.log. Live on Windows: `bx chrome install`, load ~/.bx/extension unpacked, click bx on a
+  window, then `bx --chrome status` lists the extension and lent window.
 - **[cheap] bx.exe parity:** `bun run build:frontdoor`, then
   `BX_PARITY_PROFILE=<p> bun test tests/argv.test.ts` — 0 diffs between
   `dist\bx.exe` and `bun src/cli.ts` (human and --json).

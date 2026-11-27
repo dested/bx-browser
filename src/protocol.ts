@@ -376,6 +376,7 @@ export interface BxError {
     | "already_recording"
     | "browser_launch_failed"
     | "browser_dead" // relaunch failed twice in a row
+    | "no_chrome" // bx --chrome: no window lent, or the extension is missing or outdated; Sal has to act
     | "deadline" // the command outran its deadline (DEADLINE_HEADER)
     | "ambiguous" // several equally good matches; nearMatches lists them
     | "bad_request"
@@ -506,6 +507,12 @@ export interface RecordStatusResult {
   marks?: number;
   distilling: string[]; // package dirs whose background distill is still running
 }
+export interface ChromeBridgeStatus {
+  port: number;
+  playwright: boolean;
+  extensions: Array<{ version: string; protocol: number; userAgent: string; windows: number; connectedAt: string }>;
+  tabs: Array<{ tabId: number; windowId: number; url: string; title: string; byBx: boolean }>;
+}
 export interface StatusResult {
   profile: string;
   headless: boolean;
@@ -513,6 +520,8 @@ export interface StatusResult {
   // are null until the first launch resolves it.
   gpu?: { requested: string; adapter: string | null; arg: string | null };
   chromeArgs?: string[]; // --chrome-arg / BX_CHROME_ARGS, when any
+  // bx --chrome only: the extensions, lent windows and driven tabs the relay sees.
+  chrome?: ChromeBridgeStatus;
 
   browserRunning: boolean;
   pages: PageInfo[];

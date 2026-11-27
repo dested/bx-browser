@@ -61,6 +61,7 @@ const ERROR_CODES: readonly string[] = [
   "already_recording",
   "browser_launch_failed",
   "browser_dead",
+  "no_chrome",
   "deadline",
   "ambiguous",
   "bad_request",

@@ -78,7 +78,7 @@ export function reportTiming(io: VerbIO): void {
 }
 
 export function exitCodeFor(code: BxError["code"]): number {
-  if (code === "browser_launch_failed" || code === "browser_dead" || code === "internal") return 3;
+  if (code === "browser_launch_failed" || code === "browser_dead" || code === "no_chrome" || code === "internal") return 3;
   if (code === "bad_request") return 2;
   return 1;
 }

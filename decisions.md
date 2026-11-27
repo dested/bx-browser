@@ -2,6 +2,20 @@
 
 Newest first. Append-only; supersede, never delete.
 
+## 2026-11-27 — `bx --chrome`: a bx extension relays the windows Sal lends; Playwright stays in the daemon
+
+**Why:** Sal wants bx on his real, signed-in Chrome, on windows he picks. A bx extension does that by
+construction: `chrome.debugger` attaches to the tabs of a lent window and nothing else, works in any profile
+that has the extension, and needs no Allow dialog per connection. The extension is a CDP pipe to a relay in
+the daemon, which looks to Playwright like a browser holding only the lent tabs, so every verb (resolve,
+distill, settle, record, agent) runs unchanged. Lending a window is the approval, for `bx agent` too.
+Supersedes the playwright-crx half of 2026-08-06 (Playwright inside the extension would have moved the
+daemon's code into the browser) and the 2026-11-11 remote-debugging route (Allow on every connection, one
+socket exposing all 104 tabs, a filter proxy needed, no new tab in a non-Default profile).
+**Rejected:** baton, a relay to Claude in Chrome (a second AI behind a mailbox, none of bx's verbs; Sal called
+it a failure, removed and archived 2026-11-27); Chrome's remote-debugging switch (above); a Web Store listing
+for now (unpacked is enough for one user; revisit if updates get annoying).
+
 ## 2026-11-20 — `--gpu` pins the adapter by LUID, read from DXGI at every launch
 
 **Why:** Chrome's GPU process runs every WebGL context on one D3D11 adapter, so `powerPreference` can't

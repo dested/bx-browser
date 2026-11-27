@@ -51,7 +51,9 @@ import {
 } from "./observe.ts";
 import { clearProfileLocks, describeClear } from "./orphans.ts";
 import { recordingSlug } from "./record.ts";
-import type { BrowserContext, CDPSession, Locator, Page, Request } from "playwright-core";
+import { Relay, RelayError, type RelayStatus } from "./relay.ts";
+import { BRIDGE_PORT, CHROME_PROFILE } from "./relayWire.ts";
+import type { Browser, BrowserContext, CDPSession, Locator, Page, Request } from "playwright-core";
 
 type CmdOf<K extends Cmd["cmd"]> = Extract<Cmd, { cmd: K }>;
 type ActionThen = NonNullable<CmdOf<"click">["then"]>;
@@ -682,6 +684,13 @@ export class Session {
   private gpuChoice: GpuChoice | null = null;
   private readonly profileDir: string;
   private readonly snapsDir: string;
+  /**
+   * `bx --chrome`: no Chrome of our own. The relay stands in for a browser that
+   * holds only the windows Sal lent through the bx extension (relay.ts).
+   */
+  readonly chrome: boolean;
+  private relay: Relay | null = null;
+  private browser: Browser | null = null;
   private context: BrowserContext | null = null;
   /** In-flight launch, shared so concurrent commands start one browser. */
   private launching: Promise<BrowserContext> | null = null;
@@ -729,6 +738,7 @@ export class Session {
     this.headless = opts.headless;
     this.gpu = opts.gpu;
     this.chromeArgs = opts.chromeArgs ?? [];
+    this.chrome = opts.profile === CHROME_PROFILE;
     const bx = path.join(os.homedir(), BX_DIR_NAME);
     this.profileDir = path.join(bx, PROFILES_DIR, opts.profile);
     this.snapsDir = path.join(bx, SNAPS_DIR);
@@ -798,7 +808,10 @@ export class Session {
   }
 
   private async ensureContext(): Promise<BrowserContext> {
-    if (this.context) return this.context;
+    if (this.context) {
+      if (this.chrome) await this.chromeSettled(this.context);
+      return this.context;
+    }
     step(this.dead ? "relaunch browser" : "launch browser");
     if (!this.launching) {
       this.launching = (this.dead ? this.relaunchDead() : this.boot()).finally(() => {
@@ -813,6 +826,8 @@ export class Session {
       return await this.launch();
     } catch (err) {
       if (err instanceof GpuError) throw { code: "browser_launch_failed", message: err.message };
+      if (err instanceof RelayError) throw { code: err.code, message: err.message };
+      if (this.chrome) throw { code: "browser_launch_failed", message: `bx --chrome could not attach: ${errorMessage(err)}` };
       throw {
         code: "browser_launch_failed",
         message: `${errorMessage(err)} — is another bx daemon using profile "${this.profile}"?`,
@@ -850,6 +865,7 @@ export class Session {
    * profile locks, and wires page tracking plus death detection.
    */
   private async launch(): Promise<BrowserContext> {
+    if (this.chrome) return this.attachChrome();
     const { chromium } = await import("playwright-core");
     // Must precede every launch: a cold profile makes Chrome probe the Windows
     // password with a failed logon, and enough of those lock the account.
@@ -888,6 +904,61 @@ export class Session {
       if (this.context === context) this.markDead("browser context closed");
     });
     return context;
+  }
+
+  /**
+   * --chrome's launch: start the relay (once), wait for a lent window, and
+   * connect Playwright to it. Never starts, kills or relaunches Sal's Chrome;
+   * seedOsPasswordCheck, --gpu and profile locks don't apply.
+   */
+  private async attachChrome(): Promise<BrowserContext> {
+    if (!this.relay) {
+      const port = Number(process.env["BX_CHROME_PORT"] ?? BRIDGE_PORT);
+      const relay = new Relay({
+        port: Number.isInteger(port) && port > 0 ? port : BRIDGE_PORT,
+        log: (line) => console.log(`[${new Date().toISOString()}] ${line}`),
+      });
+      await relay.start();
+      this.relay = relay;
+    }
+    // A connected extension reconnects within a second; attaching a busy window takes longer.
+    await this.relay.waitForLent({ connectMs: 3500, readyMs: 15_000 });
+    const { chromium } = await import("playwright-core");
+    const browser = await chromium.connectOverCDP(this.relay.cdpUrl, { timeout: 15_000 });
+    const context = browser.contexts()[0];
+    if (!context) {
+      await browser.close().catch(() => undefined);
+      throw new RelayError("browser_launch_failed", "the relay gave Playwright no context");
+    }
+    this.browser = browser;
+    this.context = context;
+    for (const page of context.pages()) this.track(page);
+    context.on("page", (page) => this.onNewPage(page));
+    browser.on("disconnected", () => {
+      if (this.context === context) this.markDead("lost the relay connection");
+    });
+    return context;
+  }
+
+  /**
+   * --chrome: a window lent again (or a restarted extension) reattaches its
+   * tabs a moment after it reconnects, and Playwright opens each page a moment
+   * after that. Wait for both before a command decides there is no page.
+   */
+  private async chromeSettled(context: BrowserContext): Promise<void> {
+    const relay = this.relay;
+    if (!relay) return;
+    await relay.waitForLent({ connectMs: 3500, readyMs: 15_000 }).catch((err: unknown) => {
+      if (err instanceof RelayError) throw { code: err.code, message: err.message };
+      throw err;
+    });
+    const until = Date.now() + 5000;
+    while (context.pages().length < relay.announcedTabs() && Date.now() < until) await sleep(25);
+  }
+
+  /** `bx --chrome status`: the extensions, lent windows and tabs the relay sees. */
+  get chromeStatus(): RelayStatus | null {
+    return this.relay ? this.relay.status() : null;
   }
 
   private markDead(why: string): void {
@@ -1007,6 +1078,16 @@ export class Session {
   async close(): Promise<void> {
     const context = this.context;
     this.context = null;
+    if (this.chrome) {
+      // Never context.close() here: that closes pages. Dropping the connection
+      // only lets go; the extension detaches when the relay goes.
+      const browser = this.browser;
+      this.browser = null;
+      if (browser) await browser.close().catch(() => undefined);
+      if (this.relay) await this.relay.close().catch(() => undefined);
+      this.relay = null;
+      return;
+    }
     if (context) await context.close().catch(() => undefined);
   }
 
@@ -2110,7 +2191,8 @@ export class Session {
       return page;
     }
     // Chrome foregrounds a freshly opened tab regardless of what we track.
-    if (stay && !stay.isClosed()) await stay.bringToFront().catch(() => undefined);
+    // (--chrome opens its tabs in the background already; never pull Sal's window around.)
+    if (!this.chrome && stay && !stay.isClosed()) await stay.bringToFront().catch(() => undefined);
     this.setActive(stay ?? page);
     return page;
   }
@@ -2140,7 +2222,7 @@ export class Session {
     const page = this.userPages(context)[cmd.index];
     if (!page) throw { code: "bad_request", message: `no tab at index ${cmd.index}` };
     this.setActive(page);
-    await page.bringToFront().catch(() => undefined);
+    if (!this.chrome) await page.bringToFront().catch(() => undefined);
     this.appendAction(cmd, `selected tab ${cmd.index}`, undefined, this.pageId(page));
     return this.tabs();
   }
@@ -2190,6 +2272,7 @@ export class Session {
         ? { gpu: { requested: this.gpu, adapter: this.gpuChoice?.adapter.description ?? null, arg: this.gpuChoice?.arg ?? null } }
         : {}),
       ...(this.chromeArgs.length > 0 ? { chromeArgs: this.chromeArgs } : {}),
+      ...(this.relay ? { chrome: this.relay.status() } : {}),
       browserRunning: this.browserRunning,
       pages,
       recording: recordingSlug(),
@@ -2318,7 +2401,7 @@ export class Session {
       this.internal.add(page);
       if (this.active === page) this.setActive(stay ?? null);
     }
-    if (stay && !stay.isClosed()) await stay.bringToFront().catch(() => undefined);
+    if (!this.chrome && stay && !stay.isClosed()) await stay.bringToFront().catch(() => undefined);
     return page;
   }
 

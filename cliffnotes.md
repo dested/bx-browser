@@ -1,6 +1,6 @@
 # bx — cliffnotes
 
-Last updated: 2026-11-20
+Last updated: 2026-11-27
 
 Purpose-built browser automation for Claude Code. A per-profile **daemon**
 (runs under **Node** — not Bun; see decisions.md) holds one real Chrome via
@@ -25,6 +25,7 @@ src/
     format.ts        human renderers (actions, els, status, console/net, tabs)
     target.ts        parseTarget; envelope.ts response check; usage.ts USAGE; errors.ts CliError
   maintenance.ts     bx doctor / bx gc (Bun side; dry run unless --fix / --yes; never follows links)
+  chromeInstall.ts   bx chrome install: Bun.build of extension/ into ~/.bx/extension
   daemon/            ⚠ Node runtime: no Bun.*, no non-erasable TS syntax
     daemon.ts        node:http server, routes (/health /cmd /debug* /shutdown /fixture /harness*)
     session.ts       browser lifecycle + self-heal relaunch, every command, adaptive settle,
@@ -40,6 +41,11 @@ src/
     observe.ts       console/net circular buffers tagged by tab, net ids + netBody, per-action error marks
     osPassword.ts    pre-launch seed of Chrome's OS blank-password cache (stops failed Windows logons)
     gpu.ts           --gpu: DXGI adapter lookup (PowerShell) → --use-adapter-luid, per launch
+    relay.ts         bx --chrome: WS relay on :7311 — /extension (the bx extension, Origin-pinned) and
+                     /cdp/<token> (Playwright); fakes browser-level CDP, forwards tab sessions, aliases
+                     newCDPSession; never forwards Browser.close, closes only bx-opened tabs
+    relayWire.ts     extension ⇄ relay JSON messages (zod), BRIDGE_PROTOCOL, EXTENSION_ID; also bundled
+                     into the extension
     record.ts        recording V1: start/stop/mark/save/status/distill, ring buffer, follow,
                      package (video.webm, transcript.txt, recording.json), background distill
     screencast.ts    CDP Page.startScreencast per tab → paced frames → our own ffmpeg (VP8, or VP9 on ffmpeg-1013)
@@ -56,6 +62,8 @@ src/
   bench/bench.ts     bun run bench [--agent | --agent-suite] → bench-results.json
   bench/agentSuite.ts  12 hidden-checked agent tasks → bench-agent-results.json
   bench/pages/       bench-only pages (modal, select, popup, filter, scroll, help)
+extension/           the bx Chrome extension (MV3): manifest.json (key pins the id), src/background.ts
+                     (lend/take back, chrome.debugger, CDP forwarding; own tsconfig), icons/
 fixtures/app/        "TaskBox" test app served by the daemon at /fixture
 flows/examples/      canonical user-facing flow examples
 skill/SKILL.md       the Claude Code skill (installed via `bx install-skill`)
@@ -75,6 +83,8 @@ tests/serialize.test.ts  js wrapping + serializer (no browser)
 tests/observe.test.ts    ring wrap, tab filter, net entry lifecycle (no browser)
 tests/maintenance.test.ts  doctor/gc incl. junction safety (no browser)
 tests/gpu.test.ts    --gpu adapter parsing/choice, daemon launch argv (no browser, no DXGI)
+tests/chrome.test.ts bx --chrome end to end: Playwright's Chromium with the extension loaded, a lent
+                     window driven through a real chrome daemon (relay port 7391; skips without Chromium)
 tests/script.test.ts, tests/target.test.ts  batch splitting, parseTarget (no browser)
 site/                bx.dested.com landing ("lines, not pages"; plans/2026-11-10-site-launch.md
                      has the visual system and where every number comes from). Vite + React +
@@ -106,6 +116,7 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
 | Agent behavior/system prompt | agent/driver.ts |
 | Flow verbs | flows/api.ts (+ synthesize.ts mapping) |
 | Recording/distill package | daemon/record.ts + daemon/harness/harness.ts |
+| bx --chrome (lending, attach, relay) | extension/src/background.ts, daemon/relay.ts, relayWire.ts (bump BRIDGE_PROTOCOL on a break) |
 | What a monitor sees (/debug payload) | protocol.ts "Debug surface" types, daemon/debug.ts collectDebug, session.ts debugInfo |
 
 ## Runtime split (the #1 gotcha)
@@ -187,6 +198,12 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
   speech. Packages are local only; recordings/ is gitignored.
 - expect returns pass:false as ok:true data — only the CLI turns it into exit 1.
 - One daemon per profile; ~/.bx/run/<profile>.json is the discovery file.
+- `--chrome` = profile "chrome" (CHROME_PROFILE, constants.ts): that daemon never launches Chrome; it runs
+  the relay on fixed port 7311 (BX_CHROME_PORT; one per machine, Windows and WSL share localhost) and waits
+  up to 3.5 s for the extension, then for a lent window. Session.chrome guards every launch-only step
+  (seedOsPasswordCheck, --gpu, profile locks, viewport) and every bringToFront. `context.close()` must
+  never run in --chrome: it closes pages; close() drops the connection instead. An unpacked extension
+  doesn't update: a protocol change needs `bx chrome install` + reload in chrome://extensions.
 - Daemons exit after `BX_IDLE_MINUTES` (default 15) with no /cmd and no active
   recording or background distill. `bx stop --all` sweeps every daemon and clears stale run files.
 - ⚠ Every Chrome launch must be preceded by `seedOsPasswordCheck(profileDir)`.
@@ -224,6 +241,8 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
 
 ## Routes / URLs
 
+- bx --chrome relay: 127.0.0.1:7311 — ws /extension (Origin chrome-extension://gfkmakpkaeipgjojafigkemjbchiejoc),
+  ws /cdp/<token> (in-process Playwright only).
 - Daemon: 127.0.0.1:<random port> — /health, /cmd (token), /shutdown (token),
   /debug, /debug/gc, /debug/heapsnapshot (token; heap snapshots land in
   ~/.bx/heaps/), /fixture/* (TaskBox), /harness* (recording distill page).
@@ -244,5 +263,5 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
 - Site dev: `bun run dev` in site/ (portless, name "bx"), or `bunx vite --port 7310` for a
   plain http://127.0.0.1:7310. Every number and transcript on the page is captured output;
   change one only with its source (see the plan above).
-- v2 planned: playwright-crx bridge extension for daily-driver Chrome profiles
-  (see decisions.md) and `bx watch`.
+- `bx --chrome` (2026-11-27): the bx extension lends Sal's own windows to bx through the relay;
+  plans/2026-11-27-bx-chrome-extension.md. v2 still planned: `bx watch`.

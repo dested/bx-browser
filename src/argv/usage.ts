@@ -4,6 +4,7 @@
 export const USAGE = `bx — browser automation for Claude Code
 
 Usage: bx [--profile <name>] [--headless] [--gpu <pref>] [--json] <command> [args]
+       bx --chrome <command> [args]      drive the windows you lent bx in your own Chrome
 
 Navigation
   open <url>                       open a url, then print its interactive elements
@@ -121,6 +122,9 @@ Batch  (one process, many commands: ~1-3 ms each after the first)
 Setup
   install-skill                    copy the bx skill into ~/.claude/skills/bx so
                                    Claude Code reaches for bx on its own
+  chrome install                   build the bx Chrome extension into ~/.bx/extension
+                                   (load it unpacked once per profile; its toolbar
+                                   button lends a window to bx --chrome)
 
 Daemon
   profiles                         list profiles and which are running

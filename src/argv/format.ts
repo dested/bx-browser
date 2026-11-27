@@ -3,6 +3,7 @@
 
 import type {
   ActionResult,
+  ChromeBridgeStatus,
   ConsoleEntry,
   El,
   ElsResult,
@@ -100,6 +101,15 @@ export function renderEntries<T>(entries: T[], format: (entry: T) => string): st
   return entries.map(format).join("\n");
 }
 
+function renderBridge(c: ChromeBridgeStatus): string[] {
+  if (c.extensions.length === 0) return [`extension not connected (relay on :${c.port}): click the bx button on a Chrome window`];
+  const windows = c.extensions.reduce((sum, e) => sum + e.windows, 0);
+  const versions = [...new Set(c.extensions.map((e) => `v${e.version}`))].join(", ");
+  return [
+    `extension ${c.extensions.length} profile${c.extensions.length === 1 ? "" : "s"} (${versions}), ${windows} lent window${windows === 1 ? "" : "s"}`,
+  ];
+}
+
 function fmtDuration(ms: number): string {
   const total = Math.round(ms / 1000);
   const minutes = Math.floor(total / 60);
@@ -109,8 +119,9 @@ function fmtDuration(ms: number): string {
 
 export function renderStatus(s: StatusResult): string {
   const lines = [
-    `profile   ${s.profile}${s.headless ? " (headless)" : ""}`,
-    `browser   ${s.browserRunning ? `running, up ${fmtDuration(s.uptimeMs)}` : "not running"}`,
+    `profile   ${s.profile}${s.chrome ? " (your Chrome, lent windows only)" : s.headless ? " (headless)" : ""}`,
+    `browser   ${s.browserRunning ? `${s.chrome ? "attached" : "running"}, up ${fmtDuration(s.uptimeMs)}` : s.chrome ? "not attached" : "not running"}`,
+    ...(s.chrome ? renderBridge(s.chrome) : []),
     ...(s.gpu ? [`gpu       ${s.gpu.requested} → ${s.gpu.adapter === null ? "resolved at launch" : `${s.gpu.adapter} (${s.gpu.arg ?? ""})`}`] : []),
     ...(s.chromeArgs ? [`chrome    ${s.chromeArgs.join(" ")}`] : []),
     `recording ${s.recording ?? "none"}`,

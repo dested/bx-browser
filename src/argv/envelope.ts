@@ -17,6 +17,7 @@ const ERROR_CODES: ReadonlySet<string> = new Set<BxError["code"]>([
   "already_recording",
   "browser_launch_failed",
   "browser_dead",
+  "no_chrome",
   "deadline",
   "ambiguous",
   "bad_request",

@@ -31,7 +31,7 @@ internal static partial class Program
     // Keep in step with LOCAL_VERBS in src/argv/parse.ts.
     private static readonly HashSet<string> LocalVerbs = new(StringComparer.Ordinal)
     {
-        "run", "agent", "bench", "-", "do", "install-skill", "profiles", "stop", "doctor", "gc", "help", "-h", "--help",
+        "run", "agent", "bench", "-", "do", "install-skill", "chrome", "profiles", "stop", "doctor", "gc", "help", "-h", "--help",
     };
 
     // Environment the daemon needs to render exactly as the CLI would.
@@ -62,6 +62,12 @@ internal static partial class Program
             {
                 if (i + 1 >= args.Length) return null;
                 profile = args[++i];
+                continue;
+            }
+            // --chrome is --profile chrome (src/constants.ts CHROME_PROFILE); extractGlobals refuses the mixes.
+            if (arg == "--chrome")
+            {
+                profile = "chrome";
                 continue;
             }
             if (arg == "--deadline" || arg == "--gpu" || arg == "--chrome-arg")

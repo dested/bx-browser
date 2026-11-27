@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "bx",
+  "version": "0.1.0",
+  "description": "Lend a Chrome window to bx: click the button on the window bx may drive, click again to take it back.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsVKfLh7o9UbnUHrTcGNnaMfI1lqv8Kj0aW3ppiQmMylFqipDT1XTTIijJODw08YJZvCq/snnWa92Gn+sj1bF1a4kVFbdBTt0jTajAaRaNYKcb5nwoWY2N2dr/04h6YdyRRXs5GSxfqRyxMrEAP9OT9lC0Rto81dszTEmgBDC1a+ze/KNBmJUFhqAvHeZbolL4nWrbtyKhAHqtvwe7ZWpXZKeiwtRYXZ0dj2tNrpbKZdS1NVpT56hJ2Lj1MggptY4OAGfk5dHDwhlPI5xRUVefKQyqp5ucjSlKL+aOq7tyq3u5a18nvCi9pAnj2EGRLs49kFPt4llQG992kclSqW+7wIDAQAB",
+  "minimum_chrome_version": "125",
+  "permissions": [
+    "debugger",
+    "tabs",
+    "storage"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Lend this window to bx",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png"
+    }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  }
+}

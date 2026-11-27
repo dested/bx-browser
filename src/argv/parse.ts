@@ -1,7 +1,7 @@
 // argv → globals + verb. Shared by the Bun CLI and the daemon's /argv route:
 // node:* only, no Bun APIs, nothing Node's type stripping can't erase.
 
-import { DEFAULT_DEADLINE_MS } from "../constants.ts";
+import { CHROME_PROFILE, DEFAULT_DEADLINE_MS } from "../constants.ts";
 import type { ClientTag, Cmd } from "../protocol.ts";
 import { CliError } from "./errors.ts";
 
@@ -58,6 +58,9 @@ export function extractGlobals(argv: string[]): { globals: Globals; rest: string
   let json = false;
   let deadlineMs: number | undefined;
 
+  let chrome = false;
+  let named = false;
+
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === undefined) continue;
@@ -65,7 +68,12 @@ export function extractGlobals(argv: string[]): { globals: Globals; rest: string
       const value = argv[i + 1];
       if (value === undefined) throw new CliError(2, "--profile needs a name");
       profile = value;
+      named = true;
       i++;
+      continue;
+    }
+    if (arg === "--chrome") {
+      chrome = true;
       continue;
     }
     if (arg === "--headless") {
@@ -105,6 +113,14 @@ export function extractGlobals(argv: string[]): { globals: Globals; rest: string
     }
     rest.push(arg);
   }
+  if (chrome) {
+    // --chrome drives Sal's own Chrome: there is no bx profile, mode or launch switch to pick.
+    if (named && profile !== CHROME_PROFILE) throw new CliError(2, "--chrome drives your own Chrome; drop --profile");
+    if (headless === true || gpu !== undefined || chromeArgs.length > 0) {
+      throw new CliError(2, "--chrome attaches to your own Chrome; --headless, --gpu and --chrome-arg don't apply");
+    }
+    profile = CHROME_PROFILE;
+  }
   return { globals: { profile, headless, gpu, chromeArgs, json, deadlineMs, batch: false }, rest };
 }
 
@@ -137,6 +153,7 @@ export const LOCAL_VERBS: ReadonlySet<string> = new Set([
   "-",
   "do",
   "install-skill",
+  "chrome",
   "profiles",
   "stop",
   "doctor",

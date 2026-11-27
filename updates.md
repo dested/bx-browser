@@ -1,5 +1,18 @@
 # Updates
 
+## 2026-11-27 — `bx --chrome`: drive the Chrome windows Sal lends through a bx extension
+Sal: the Claude-in-Chrome attempt (baton) was a failure, delete it; build a bx extension where he picks the
+windows bx may drive. Baton is gone (service, CLI, skill links, state, `W:\code\baton`; repo archived;
+sals-powershell-setup 6b33359). New: `extension/` (MV3: toolbar button lends or takes back a window,
+`chrome.debugger` on its tabs only), `src/daemon/relay.ts` (WS relay on :7311 that Playwright sees as a
+browser holding only the lent tabs), `--chrome` (= profile "chrome") in the CLI and bx.exe, `bx chrome install`,
+error code `no_chrome`, status lines, skill section. Every verb runs unchanged. tests/chrome.test.ts drives
+Playwright's Chromium with the extension: 6 of 6, five runs in a row. Supersedes the 11-11 spike.
+Touched: extension/, src/daemon/relay.ts, src/daemon/relayWire.ts, src/chromeInstall.ts, src/daemon/session.ts,
+src/argv/parse.ts, src/argv/format.ts, src/argv/usage.ts, src/argv/verbs.ts, src/argv/envelope.ts,
+src/daemon/daemon.ts, src/protocol.ts, src/constants.ts, src/cli.ts, dotnet/bx/Program.cs, package.json,
+tests/chrome.test.ts, skill/SKILL.md, cliffnotes.md, decisions.md, verify.md, plans/
+
 ## 2026-11-22 — Recording: a frame bigger than the recording no longer kills the encode (Mac mini, -22)
 From the clever lead: on the Mac mini, `record stop` failed with `libvpx-vp9 … -22 (Invalid argument) | Nothing
 was written` after `--follow` moved to a new tab. Cause: headed Chrome on a retina Mac returns the start/follow
@@ -25,6 +38,17 @@ other way. bx.exe rebuilt and installed (the front door skips the new flags' val
 Touched: src/daemon/gpu.ts, src/daemon/session.ts, src/daemon/daemon.ts, src/argv/parse.ts, src/argv/serve.ts,
 src/argv/format.ts, src/argv/usage.ts, src/client.ts, src/cli.ts, src/protocol.ts, dotnet/bx/Program.cs,
 skill/SKILL.md, tests/gpu.test.ts, tests/argv.test.ts, cliffnotes.md, decisions.md
+
+## 2026-11-11 — Spike: bx can attach to Sal's real Chrome through Chrome's own switch
+Sal wants bx to use his real profiles (8 of them) sometimes, any of them, approved by him. Raw CDP spike
+against the running Chrome 157 with `chrome://inspect/#remote-debugging` on: connects on one port (9222) for
+every profile, Chrome asks Allow on every connection, and an owned tab can be driven without being in front
+(trusted click, screenshot). `Target.createTarget` cannot open a tab in any profile but `Default`; launching
+`chrome.exe --profile-directory` can, and `window.open` from an owned tab adds more. Playwright must not
+attach to the whole browser (focus emulation, dialogs and downloads on every tab), so the design puts a
+filter in the daemon. No bx code changed. Next: prototype Playwright behind the filter.
+See plans/2026-11-11-real-chrome-attach.md. Board #708.
+Touched: plans/2026-11-11-real-chrome-attach.md, updates.md
 
 ## 2026-11-10 — Site rebuilt for a public launch: "lines, not pages"
 Sal: the plain page is terrible; make one that sells bx for Reddit, Hacker News and X. New `site/`: a pine

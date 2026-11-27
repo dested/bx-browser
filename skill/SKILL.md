@@ -111,7 +111,8 @@ go quiet, capped at 1s); `--settle 0` skips it.
 | admin | `bx status` / `bx profiles` / `bx stop [--all]` | daemon lifecycle; idle daemons exit after 15 min |
 | upkeep | `bx doctor [--fix]` · `bx gc [--older-than 14d] [--caches] [--yes]` | orphaned Chromes, stale locks, old profiles; dry run unless `--fix` / `--yes` |
 
-Global flags: `--profile <name>` (default `default`), `--headless`, `--json`
+Global flags: `--profile <name>` (default `default`), `--chrome` (the user's
+own Chrome, below), `--headless`, `--json`
 (includes an `ms` timing field), `--timeout <ms>`, `--deadline <ms>`.
 `BX_TIMING=1` prints wall time to stderr per command. The daemon starts on
 first use, one per profile. Every command runs under a deadline (10s, or
@@ -127,6 +128,29 @@ the adapter name; `low-power` for the iGPU): bx pins Chrome with
 command starts the daemon, so `bx --profile <p> stop` first; `bx status` shows
 the adapter. `BX_GPU` sets a default; `--chrome-arg <switch>` (repeatable) or
 `BX_CHROME_ARGS` passes any other Chrome switch.
+
+## The user's own Chrome: `bx --chrome`
+
+When a task needs the user's real, signed-in Chrome (their accounts and
+cookies, a site that refuses a fresh profile), use `--chrome` in place of
+`--profile`. It drives only the windows the user lent bx: they click the green
+**bx** button in Chrome's toolbar on a window, and click it again to take it
+back. Every verb works the same (`bx --chrome els`, `open`, `click`, `snap`,
+`tab new`, `record`, `agent`).
+
+- `no_chrome` (exit 3) means nothing is lent, or the extension isn't installed
+  or is out of date. Ask the user to click bx on the window you may use, and
+  wait. Never work around it with a profile.
+- The tab the user is looking at is the active tab. `tab new` opens a
+  background tab in the newest lent window. `tab close` closes tabs bx opened;
+  on the user's own tabs it only lets go, and the tab stays open.
+- `bx --chrome stop` lets go of every window; it never closes Chrome or a
+  tab. Chrome shows "bx started debugging this browser" while bx is attached.
+- `--profile`, `--headless`, `--gpu` and `--chrome-arg` don't apply.
+- One-time setup: `bx chrome install`, then in each Chrome profile the user
+  opens chrome://extensions, turns on Developer mode and loads
+  `~/.bx/extension` unpacked. After a bx update: `bx chrome install` again and
+  click reload on bx there.
 
 On Windows, `bx` may be `bx.exe`, a native front door that answers in ~25 ms
 and prints exactly what the Bun CLI would; commands it can't serve (stdin,

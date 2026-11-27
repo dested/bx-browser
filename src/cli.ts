@@ -213,6 +213,16 @@ async function dispatch(g: Globals, command: string, args: string[]): Promise<nu
       return 0;
     }
 
+    case "chrome": {
+      const sub = args[0];
+      if (sub !== "install") throw new CliError(2, "usage: bx chrome install");
+      const { buildExtension, formatInstall } = await import("./chromeInstall.ts");
+      const build = await buildExtension();
+      if (g.json) printJson(io, build);
+      else out(io, formatInstall(build));
+      return 0;
+    }
+
     case "status": {
       const run = readRunFile(g.profile);
       if (run === null || !(await isAlive(run))) {

@@ -17,3 +17,12 @@ export const CLIENT_HEADER = "x-bx-client";
 // to 1 s..10 min; drive gets its own timeoutMs + 5 s; recordings are exempt.
 export const DEADLINE_HEADER = "x-bx-deadline-ms";
 export const DEFAULT_DEADLINE_MS = 10_000;
+
+// bx --chrome (daemon/relay.ts, extension/): `--chrome` is `--profile chrome`,
+// whose daemon attaches to the windows Sal lends through the bx extension
+// instead of launching a Chrome of its own.
+export const CHROME_PROFILE = "chrome";
+// The relay's fixed port (next to the site's dev port, 7310): the extension
+// can't read a run file. BX_CHROME_PORT moves the daemon's; the extension's own
+// setting must match.
+export const BRIDGE_PORT = 7311;
