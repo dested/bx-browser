@@ -29,6 +29,8 @@ const attaching = new Map<number, Promise<boolean>>();
 const released = new Set<number>();
 /** Tabs bx opened, the only ones it may close. Persisted with `lent`. */
 const byBx = new Set<number>();
+/** Windows lent because a driven tab opened them (popups): never where bx opens its own tabs. */
+const popups = new Set<number>();
 
 let port = BRIDGE_PORT;
 let ws: WebSocket | null = null;
@@ -52,7 +54,7 @@ const KEEPALIVE_MS = 20_000;
 const ready = (async (): Promise<void> => {
   const local = await chrome.storage.local.get("port");
   if (typeof local["port"] === "number") port = local["port"];
-  const session = await chrome.storage.session.get(["lent", "byBx"]);
+  const session = await chrome.storage.session.get(["lent", "byBx", "popups"]);
   const windows = new Set((await chrome.windows.getAll()).map((w) => w.id));
   const saved: unknown = session["lent"];
   if (Array.isArray(saved)) {
@@ -64,6 +66,8 @@ const ready = (async (): Promise<void> => {
   }
   const savedTabs: unknown = session["byBx"];
   if (Array.isArray(savedTabs)) for (const id of savedTabs) if (typeof id === "number") byBx.add(id);
+  const savedPopups: unknown = session["popups"];
+  if (Array.isArray(savedPopups)) for (const id of savedPopups) if (typeof id === "number" && lent.has(id)) popups.add(id);
   // A restarted worker may still hold debugger sessions it no longer knows about.
   for (const windowId of lent.keys()) {
     for (const tab of await chrome.tabs.query({ windowId })) {
@@ -75,7 +79,7 @@ const ready = (async (): Promise<void> => {
 
 async function persist(): Promise<void> {
   const windows: LentWindow[] = [...lent].map(([windowId, lentAt]) => ({ windowId, lentAt }));
-  await chrome.storage.session.set({ lent: windows, byBx: [...byBx] });
+  await chrome.storage.session.set({ lent: windows, byBx: [...byBx], popups: [...popups] });
 }
 
 // ---------------------------------------------------------------------------
@@ -93,6 +97,7 @@ async function lend(windowId: number): Promise<void> {
 
 async function takeBack(windowId: number, reason: string): Promise<void> {
   lent.delete(windowId);
+  popups.delete(windowId);
   for (const [tabId, info] of [...attached]) if (info.windowId === windowId) await release(tabId, reason);
   await persist();
   sendWindows();
@@ -109,6 +114,7 @@ function homeWindow(): number | undefined {
   let best: number | undefined;
   let bestAt = -1;
   for (const [windowId, at] of lent) {
+    if (popups.has(windowId)) continue;
     if (at > bestAt) {
       best = windowId;
       bestAt = at;
@@ -147,6 +153,7 @@ async function attach(tabId: number): Promise<boolean> {
 
 async function attachOnce(tabId: number): Promise<boolean> {
   if (!welcomed || released.has(tabId)) return false;
+  const socket = ws;
   const tab = await chrome.tabs.get(tabId).catch(() => undefined);
   // A discarded tab is attached when Sal brings it back (onUpdated), not woken by bx.
   if (!tab || tab.discarded || !lent.has(tab.windowId)) return false;
@@ -159,7 +166,9 @@ async function attachOnce(tabId: number): Promise<boolean> {
     return false;
   }
   const target = (await chrome.debugger.getTargets()).find((t) => t.tabId === tabId);
-  if (!target) {
+  // Taken back, let go, disconnected or stopped while the attach was in flight: undo it.
+  const stillWanted = ws === socket && welcomed && lent.has(tab.windowId) && !released.has(tabId);
+  if (!target || !stillWanted) {
     await chrome.debugger.detach({ tabId }).catch(() => undefined);
     return false;
   }
@@ -227,12 +236,17 @@ chrome.action.onClicked.addListener((tab) => {
 chrome.tabs.onCreated.addListener((tab) => {
   void ready.then(async () => {
     if (tab.id === undefined) return;
-    // A popup from a driven tab is part of the job, even in a window of its own.
+    // A popup from a driven tab is part of the job, in a window of its own: lend that
+    // window only when it is new (this tab alone), never an existing window of Sal's.
     const opener = tab.openerTabId;
     if (!lent.has(tab.windowId) && opener !== undefined && attached.has(opener)) {
-      lent.set(tab.windowId, Date.now());
-      await persist();
-      sendWindows();
+      const siblings = await chrome.tabs.query({ windowId: tab.windowId });
+      if (siblings.length === 1) {
+        lent.set(tab.windowId, Date.now());
+        popups.add(tab.windowId);
+        await persist();
+        sendWindows();
+      }
     }
     if (lent.has(tab.windowId)) {
       await attach(tab.id);
@@ -292,7 +306,8 @@ function send(msg: ExtMsg): void {
 }
 
 function sendWindows(): void {
-  send({ type: "windows", windows: [...lent].map(([windowId, lentAt]) => ({ windowId, lentAt })) });
+  const windows = [...lent].filter(([windowId]) => !popups.has(windowId));
+  send({ type: "windows", windows: windows.map(([windowId, lentAt]) => ({ windowId, lentAt })) });
 }
 
 /** Connect while anything is lent; drop the connection when nothing is. */
@@ -393,9 +408,11 @@ async function onDaemon(raw: string): Promise<void> {
         send({ type: "result", id: msg.id, error: "no window is lent to bx" });
         return;
       }
+      let created: number | undefined;
       try {
         const tab = await chrome.tabs.create({ windowId, url: msg.url, active: false });
         if (tab.id === undefined) throw new Error("Chrome gave the new tab no id");
+        created = tab.id;
         byBx.add(tab.id);
         await persist();
         if (!(await attach(tab.id))) throw new Error(`bx could not attach to the new tab (${tab.pendingUrl ?? tab.url ?? "no url"})`);
@@ -403,15 +420,28 @@ async function onDaemon(raw: string): Promise<void> {
         if (!target) throw new Error("the new tab has no debugger target");
         send({ type: "result", id: msg.id, result: { tabId: tab.id, targetId: target.id } });
       } catch (err) {
+        // A tab bx can't drive is no use to anyone: don't leave it behind.
+        if (created !== undefined) {
+          await release(created, "tab new failed");
+          await chrome.tabs.remove(created).catch(() => undefined);
+        }
         send({ type: "result", id: msg.id, error: errorText(err) });
       }
       return;
     }
     case "closeTab": {
       if (byBx.has(msg.tabId) && msg.letGo !== true) {
-        await chrome.tabs.remove(msg.tabId).catch(() => undefined);
-        send({ type: "result", id: msg.id, result: { closed: true } });
-        return;
+        // Closing a window's last tab closes the window: let go of it instead.
+        const tab = await chrome.tabs.get(msg.tabId).catch(() => undefined);
+        const alone = tab ? (await chrome.tabs.query({ windowId: tab.windowId })).length <= 1 : false;
+        const removed = !alone && (await chrome.tabs.remove(msg.tabId).then(
+          () => true,
+          () => false,
+        ));
+        if (removed) {
+          send({ type: "result", id: msg.id, result: { closed: true } });
+          return;
+        }
       }
       released.add(msg.tabId);
       await release(msg.tabId, "let go by bx");

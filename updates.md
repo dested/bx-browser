@@ -7,7 +7,9 @@ sals-powershell-setup 6b33359). New: `extension/` (MV3: toolbar button lends or 
 `chrome.debugger` on its tabs only), `src/daemon/relay.ts` (WS relay on :7311 that Playwright sees as a
 browser holding only the lent tabs), `--chrome` (= profile "chrome") in the CLI and bx.exe, `bx chrome install`,
 error code `no_chrome`, status lines, skill section. Every verb runs unchanged. tests/chrome.test.ts drives
-Playwright's Chromium with the extension: 6 of 6, five runs in a row. Supersedes the 11-11 spike.
+Playwright's Chromium with the extension: 6 of 6, five runs in a row. Supersedes the 11-11 spike. A review then found 8 issues; fixed
+the daemon crash on a bad frame, auto-answered dialogs on Sal's tabs, attach races on take-back/stop, popup
+lending, stray tabs; now 8 tests, three clean runs; Windows smoke 21/21.
 Touched: extension/, src/daemon/relay.ts, src/daemon/relayWire.ts, src/chromeInstall.ts, src/daemon/session.ts,
 src/argv/parse.ts, src/argv/format.ts, src/argv/usage.ts, src/argv/verbs.ts, src/argv/envelope.ts,
 src/daemon/daemon.ts, src/protocol.ts, src/constants.ts, src/cli.ts, dotnet/bx/Program.cs, package.json,

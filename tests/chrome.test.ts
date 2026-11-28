@@ -9,9 +9,10 @@
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import * as fs from "node:fs";
+import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
-import { chromium, type BrowserContext, type Page, type Worker } from "playwright-core";
+import { chromium, type BrowserContext, type Dialog, type Page, type Worker } from "playwright-core";
 import { WebSocket } from "ws";
 
 import { buildExtension } from "../src/chromeInstall.ts";
@@ -75,6 +76,17 @@ async function hook<T>(fn: string, arg?: number): Promise<T> {
     },
     [fn, arg] as const,
   ) as Promise<T>;
+}
+
+/** Polls until `check` holds (Chrome and Playwright report closes a beat later), or returns its last value. */
+async function eventually<T>(read: () => T | Promise<T>, check: (v: T) => boolean, ms = 3000): Promise<T> {
+  const until = Date.now() + ms;
+  let value = await read();
+  while (!check(value) && Date.now() < until) {
+    await Bun.sleep(25);
+    value = await read();
+  }
+  return value;
 }
 
 async function firstWindowId(): Promise<number> {
@@ -159,6 +171,60 @@ test.skipIf(!live)(
 );
 
 test.skipIf(!live)(
+  "a popup from a driven tab is driven too, and bx's own tabs still open in the lent window",
+  async () => {
+    if (!browser) throw new Error("no browser");
+    const before = ok(await cmd<TabsResult>(CHROME_PROFILE, { cmd: "tabs" }), "tabs").pages;
+    const lentWindow = ok(await cmd<StatusResult>(CHROME_PROFILE, { cmd: "status" }), "status").chrome?.tabs[0]?.windowId;
+    const popupOpened = browser.waitForEvent("page");
+    ok(
+      await cmd<JsResult>(CHROME_PROFILE, { cmd: "js", expression: `window.open(location.href, "_blank", "popup,width=480,height=480"); 1` }),
+      "window.open",
+    );
+    const popup = await popupOpened;
+    let after = before;
+    for (let i = 0; i < 100 && after.length === before.length; i++) {
+      await Bun.sleep(50);
+      after = ok(await cmd<TabsResult>(CHROME_PROFILE, { cmd: "tabs" }), "tabs").pages;
+    }
+    expect(after.length).toBe(before.length + 1);
+
+    const opened = ok(await cmd<TabsResult>(CHROME_PROFILE, { cmd: "tabNew", background: true }), "tab new");
+    const status = ok(await cmd<StatusResult>(CHROME_PROFILE, { cmd: "status" }), "status");
+    const windows = new Set(status.chrome?.tabs.map((t) => t.windowId));
+    expect(windows.size).toBe(2);
+    const bxTab = status.chrome?.tabs.find((t) => t.byBx);
+    // Not the popup's window: bx never opens its own tabs there.
+    expect(bxTab?.windowId).toBe(lentWindow);
+    if (opened.created) ok(await cmd<TabsResult>(CHROME_PROFILE, { cmd: "tabClose", tab: opened.created.id }), "close bx tab");
+    await popup.close();
+    // Closing the popup hands the active slot back to Sal's tab.
+    const left = await eventually(
+      async () => ok(await cmd<TabsResult>(CHROME_PROFILE, { cmd: "tabs" }), "tabs").pages.length,
+      (n) => n === before.length,
+    );
+    expect(left).toBe(before.length);
+  },
+  TIMEOUT,
+);
+
+test.skipIf(!live)(
+  "a dialog on Sal's own tab is left for him",
+  async () => {
+    const page = salPage;
+    if (!page) throw new Error("no page");
+    // The harness's own Playwright would dismiss it too; a listener here keeps it out of the way.
+    const seen = new Promise<Dialog>((resolve) => page.once("dialog", resolve));
+    ok(await cmd<JsResult>(CHROME_PROFILE, { cmd: "js", expression: "setTimeout(() => alert('bx test'), 0); 1" }), "schedule alert");
+    const dialog = await seen;
+    await Bun.sleep(1000);
+    // Throws "No dialog is showing" if bx had answered it.
+    await dialog.dismiss();
+  },
+  TIMEOUT,
+);
+
+test.skipIf(!live)(
   "tab new opens in the lent window; closing it closes it; closing Sal's tab only lets go",
   async () => {
     if (!browser) throw new Error("no browser");
@@ -172,7 +238,8 @@ test.skipIf(!live)(
     expect(els.rendered.toLowerCase()).toContain("sign");
 
     ok(await cmd<TabsResult>(CHROME_PROFILE, { cmd: "tabClose", tab: created.id }), "close bx's tab");
-    expect(browser.pages().length).toBe(before);
+    const open = browser;
+    expect(await eventually(() => open.pages().length, (n) => n === before)).toBe(before);
 
     const tabs = ok(await cmd<TabsResult>(CHROME_PROFILE, { cmd: "tabs" }), "tabs");
     const sal = tabs.pages[0];
@@ -226,6 +293,31 @@ test.skipIf(!live)(
     expect(await attempt(`ws://127.0.0.1:${PORT}/extension`, "https://evil.example")).toBe("403");
     expect(await attempt(`ws://127.0.0.1:${PORT}/extension`)).toBe("403");
     expect(await attempt(`ws://127.0.0.1:${PORT}/cdp/guess`)).toBe("404");
+    // cmd() would quietly start a new daemon, so watch this one's pid instead.
+    const pid = readRunFile(CHROME_PROFILE)?.pid;
+    if (pid === undefined) throw new Error("no run file");
+    // A peer that sends a bad frame (here unmasked, from a local process faking the
+    // extension's Origin) must not take the daemon down: ws emits 'error' on it.
+    await new Promise<void>((resolve) => {
+      const sock = net.connect(PORT, "127.0.0.1", () => {
+        sock.write(
+          "GET /extension HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n" +
+            `Origin: chrome-extension://${EXTENSION_ID}\r\n\r\n`,
+        );
+      });
+      sock.once("data", () => {
+        sock.write(Buffer.from([0x81, 0x01, 0x41]));
+        setTimeout(() => {
+          sock.destroy();
+          resolve();
+        }, 200);
+      });
+      sock.on("error", () => resolve());
+    });
+    await Bun.sleep(300);
+    expect(readRunFile(CHROME_PROFILE)?.pid).toBe(pid);
+    expect(() => process.kill(pid, 0)).not.toThrow();
     await stopDaemon(CHROME_PROFILE);
   },
   TIMEOUT,

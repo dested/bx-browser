@@ -53,7 +53,7 @@ import { clearProfileLocks, describeClear } from "./orphans.ts";
 import { recordingSlug } from "./record.ts";
 import { Relay, RelayError, type RelayStatus } from "./relay.ts";
 import { BRIDGE_PORT, CHROME_PROFILE } from "./relayWire.ts";
-import type { Browser, BrowserContext, CDPSession, Locator, Page, Request } from "playwright-core";
+import type { Browser, BrowserContext, CDPSession, Dialog, Locator, Page, Request } from "playwright-core";
 
 type CmdOf<K extends Cmd["cmd"]> = Extract<Cmd, { cmd: K }>;
 type ActionThen = NonNullable<CmdOf<"click">["then"]>;
@@ -691,6 +691,15 @@ export class Session {
   readonly chrome: boolean;
   private relay: Relay | null = null;
   private browser: Browser | null = null;
+  /**
+   * --chrome: pages bx opened (and popups they opened). Every other page is
+   * Sal's own tab, where a JS dialog is left for him instead of Playwright's
+   * auto-dismiss (a "Leave site?" on unsaved work, his confirm()s).
+   */
+  private readonly bxOpened = new WeakSet<Page>();
+  private readonly leaveDialog = (dialog: Dialog): void => {
+    console.log(`[${new Date().toISOString()}] left a ${dialog.type()} dialog for you on your own tab: ${dialog.message().slice(0, 120)}`);
+  };
   private context: BrowserContext | null = null;
   /** In-flight launch, shared so concurrent commands start one browser. */
   private launching: Promise<BrowserContext> | null = null;
@@ -845,7 +854,7 @@ export class Session {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const context = await this.launch();
-        if (this.userPages(context).length === 0) await context.newPage();
+        if (this.userPages(context).length === 0) await this.openTab(context);
         this.dead = false;
         this.lostBelow = lostBelow;
         this.setActive(null);
@@ -961,6 +970,19 @@ export class Session {
     return this.relay ? this.relay.status() : null;
   }
 
+  /** context.newPage() for every tab bx opens itself (in --chrome they keep the dialog auto-dismiss). */
+  private async openTab(context: BrowserContext): Promise<Page> {
+    const page = await context.newPage();
+    this.markBxOpened(page);
+    return page;
+  }
+
+  private markBxOpened(page: Page): void {
+    if (!this.chrome || this.bxOpened.has(page)) return;
+    this.bxOpened.add(page);
+    page.off("dialog", this.leaveDialog);
+  }
+
   private markDead(why: string): void {
     if (this.dead) return;
     this.dead = true;
@@ -1013,6 +1035,7 @@ export class Session {
       (opener) => {
         if (!opener) return;
         this.openers.set(page, opener);
+        if (this.bxOpened.has(opener)) this.markBxOpened(page);
         if (opener === activeNow && this.active === activeNow && !page.isClosed()) this.setActive(page);
       },
       () => undefined,
@@ -1023,6 +1046,7 @@ export class Session {
   private track(page: Page): void {
     const id = this.pageId(page);
     attachObservers(page, this.buffers, id);
+    if (this.chrome && !this.bxOpened.has(page)) page.on("dialog", this.leaveDialog);
     const net: PageNet = { open: new Set<Request>(), lastChange: Date.now() };
     this.pageNet.set(page, net);
     page.on("request", (r) => {
@@ -1051,7 +1075,7 @@ export class Session {
 
   private async ensurePage(): Promise<Page> {
     const context = await this.ensureContext();
-    if (this.userPages(context).length === 0) await context.newPage();
+    if (this.userPages(context).length === 0) await this.openTab(context);
     const page = this.activePage();
     if (!page) throw { code: "no_page", message: "no page available" };
     return page;
@@ -1080,12 +1104,14 @@ export class Session {
     this.context = null;
     if (this.chrome) {
       // Never context.close() here: that closes pages. Dropping the connection
-      // only lets go; the extension detaches when the relay goes.
+      // only lets go; the extension detaches when the relay goes. Relay first,
+      // so Playwright's disconnect doesn't ask the extension to reattach.
+      const relay = this.relay;
+      this.relay = null;
+      if (relay) await relay.close().catch(() => undefined);
       const browser = this.browser;
       this.browser = null;
       if (browser) await browser.close().catch(() => undefined);
-      if (this.relay) await this.relay.close().catch(() => undefined);
-      this.relay = null;
       return;
     }
     if (context) await context.close().catch(() => undefined);
@@ -2185,7 +2211,7 @@ export class Session {
   private async newPage(context: BrowserContext, background: boolean): Promise<Page> {
     const stay = this.activePage();
     // newPage() pages have no opener, so onNewPage never activates them.
-    const page = await context.newPage();
+    const page = await this.openTab(context);
     if (!background) {
       this.setActive(page);
       return page;
@@ -2242,7 +2268,7 @@ export class Session {
         await page.close().catch(() => undefined);
         closed++;
       }
-      if (this.userPages(context).length === 0) await context.newPage();
+      if (this.userPages(context).length === 0) await this.openTab(context);
       this.setActive(keep ?? this.userPages(context)[0] ?? null);
       const what =
         cmd.scope === "others"
@@ -2386,7 +2412,7 @@ export class Session {
     this.internalClaims.push(claim);
     let page: Page;
     try {
-      page = await context.newPage();
+      page = await this.openTab(context);
     } finally {
       const left = this.internalClaims.indexOf(claim);
       if (left >= 0) this.internalClaims.splice(left, 1);

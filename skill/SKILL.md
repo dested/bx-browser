@@ -146,6 +146,8 @@ back. Every verb works the same (`bx --chrome els`, `open`, `click`, `snap`,
   on the user's own tabs it only lets go, and the tab stays open.
 - `bx --chrome stop` lets go of every window; it never closes Chrome or a
   tab. Chrome shows "bx started debugging this browser" while bx is attached.
+- A JS dialog (alert, confirm, "Leave site?") on the user's own tab is left
+  for them, so a command that trips one runs into its deadline: tell the user.
 - `--profile`, `--headless`, `--gpu` and `--chrome-arg` don't apply.
 - One-time setup: `bx chrome install`, then in each Chrome profile the user
   opens chrome://extensions, turns on Developer mode and loads

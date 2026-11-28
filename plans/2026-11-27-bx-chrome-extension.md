@@ -37,6 +37,11 @@ Sal's Chrome (any profile)                      bx daemon, profile "chrome"
 - No focus stealing: bx's tabs open in the background, and `tab new --background` / `tab <n>` don't
   bring a tab to the front in `--chrome`.
 - Cancel on Chrome's "started debugging this browser" bar takes back every lent window.
+- JS dialogs: on Sal's own tabs bx registers a no-op listener, so Playwright doesn't auto-answer them
+  (a "Leave site?" on unsaved work, his confirm()s stay for him); tabs bx opened, and their popups, keep
+  the auto-dismiss. A command that trips a dialog on Sal's tab runs into its deadline.
+- A popup lends its window only when that window is new (the popup alone in it), and is never where bx
+  opens its own tabs.
 
 ## Phases
 
@@ -45,6 +50,14 @@ Sal's Chrome (any profile)                      bx daemon, profile "chrome"
    `tests/chrome.test.ts` (6 tests) drives Playwright's Chromium with the extension loaded: lend, els, fill,
    click, expect, js, snap, status, tab new/close, let go of Sal's tab, take back, re-lend, stop, and the
    relay refusing a web page's Origin and a guessed token. 5 of 5 runs green after the re-lend fix.
+   A fresh-eyes review then found 8 issues; fixed: a bad frame or socket reset could end the daemon (ws and
+   upgrade-socket error listeners; the test watches the pid, since cmd() would start a new daemon), Sal's
+   dialogs were auto-answered, an in-flight attach could outlive take-back/stop (re-checked after attach;
+   the relay no longer asks for a reattach while closing), popups could lend an existing window, a failed
+   `tab new` left its tab, a late reply could reach a newer Playwright connection, closing a bx tab that is
+   a window's last tab would close the window. Left as is: a local process can fake the extension's Origin
+   (it already owns the machine; a good connection now wins over a fake outdated one), and Playwright's
+   rare Target.detachFromTarget on a bx tab lets go rather than closes. 8 tests, 8 of 8 three runs.
 2. **Live check on Sal's Chrome.** Load unpacked in one profile, lend a throwaway window, run els, snap,
    tab new, a recording; note where the debugging bar shows (every tab, or only driven ones) and whether
    anything takes focus.

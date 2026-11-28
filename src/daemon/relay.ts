@@ -118,6 +118,7 @@ export class Relay {
   private readonly aliases = new Map<string, { tab: RelayTab; parent: string | undefined }>();
   private nextSessionId = 1;
   private readonly waiters = new Set<() => void>();
+  private closing = false;
   /** BX_RELAY_LOG=1: every Playwright command and how long the tab took to answer. */
   private readonly trace = process.env["BX_RELAY_LOG"] === "1";
 
@@ -155,8 +156,10 @@ export class Relay {
   }
 
   async close(): Promise<void> {
-    for (const conn of this.conns) conn.ws.close();
+    // Set first: the Playwright close below must not ask the extension to reattach.
+    this.closing = true;
     this.pw?.close();
+    for (const conn of this.conns) conn.ws.close();
     const server = this.server;
     this.server = null;
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -170,6 +173,7 @@ export class Relay {
   async waitForLent(opts: { connectMs: number; readyMs: number }): Promise<void> {
     const started = Date.now();
     for (;;) {
+      if ([...this.conns].some((c) => c.ready && c.windows.length > 0)) return;
       const outdated = [...this.conns].find((c) => c.hello && c.hello.protocol !== BRIDGE_PROTOCOL);
       if (outdated?.hello) {
         throw new RelayError(
@@ -177,7 +181,6 @@ export class Relay {
           `the bx extension speaks protocol ${outdated.hello.protocol}, this bx ${BRIDGE_PROTOCOL}: run \`bx chrome install\`, then click reload on bx in chrome://extensions`,
         );
       }
-      if ([...this.conns].some((c) => c.ready && c.windows.length > 0)) return;
       const anyConn = [...this.conns].some((c) => c.hello);
       const limit = anyConn ? opts.readyMs : opts.connectMs;
       const left = limit - (Date.now() - started);
@@ -236,6 +239,8 @@ export class Relay {
   // -------------------------------------------------------------------------
 
   private onUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
+    // Node drops the server's error listener on an upgraded socket: a reset would end the daemon.
+    socket.on("error", () => socket.destroy());
     const url = req.url ?? "";
     const origin = req.headers.origin;
     const refuse = (status: string): void => {
@@ -277,6 +282,8 @@ export class Relay {
     };
     this.conns.add(conn);
     ws.on("message", (data) => this.onExtMessage(conn, data));
+    // A bad frame closes the socket; without a listener it would end the daemon.
+    ws.on("error", (err) => this.log(`extension ${conn.id}: ${err.message}`));
     ws.on("close", () => {
       this.conns.delete(conn);
       for (const pending of conn.pending.values()) pending.reject(new Error("the bx extension disconnected"));
@@ -431,8 +438,9 @@ export class Relay {
     this.pw = ws;
     this.autoAttach = false;
     ws.on("message", (data) => {
-      void this.onPwMessage(data);
+      void this.onPwMessage(ws, data);
     });
+    ws.on("error", (err) => this.log(`playwright connection: ${err.message}`));
     ws.on("close", () => {
       if (this.pw !== ws) return;
       this.pw = null;
@@ -441,6 +449,7 @@ export class Relay {
       this.aliases.clear();
       // The next connection gets fresh debugger sessions: no stale init scripts or bindings.
       for (const tab of this.tabs.values()) tab.announced = false;
+      if (this.closing) return;
       for (const conn of this.conns) {
         conn.ready = false;
         this.sendExt(conn, { type: "reattach" });
@@ -452,7 +461,7 @@ export class Relay {
     if (this.pw && this.pw.readyState === WebSocket.OPEN) this.pw.send(JSON.stringify(msg));
   }
 
-  private async onPwMessage(data: RawData): Promise<void> {
+  private async onPwMessage(from: WebSocket, data: RawData): Promise<void> {
     let msg: PwMsg;
     try {
       const json: unknown = JSON.parse(rawText(data));
@@ -463,8 +472,10 @@ export class Relay {
     } catch {
       return;
     }
+    // To the connection that asked: a late answer must not reach a newer one under a reused id.
     const reply = (body: { result: unknown } | { error: { code: number; message: string } }): void => {
-      this.sendPw({ id: msg.id, ...(msg.sessionId === undefined ? {} : { sessionId: msg.sessionId }), ...body });
+      if (from.readyState !== WebSocket.OPEN) return;
+      from.send(JSON.stringify({ id: msg.id, ...(msg.sessionId === undefined ? {} : { sessionId: msg.sessionId }), ...body }));
     };
     const started = Date.now();
     if (this.trace) this.log(`→ ${msg.id} ${msg.sessionId ?? "browser"} ${msg.method}`);
