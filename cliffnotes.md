@@ -200,7 +200,7 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
 - One daemon per profile; ~/.bx/run/<profile>.json is the discovery file.
 - `--chrome` = profile "chrome" (CHROME_PROFILE, constants.ts): that daemon never launches Chrome; it runs
   the relay on fixed port 7311 (BX_CHROME_PORT; one per machine, Windows and WSL share localhost) and waits
-  up to 3.5 s for the extension, then for a lent window. Session.chrome guards every launch-only step
+  up to 3.5 s for the extension, then for a lent window (every lending profile ready, 3 s grace). Session.chrome guards every launch-only step
   (seedOsPasswordCheck, --gpu, profile locks, viewport) and every bringToFront. `context.close()` must
   never run in --chrome: it closes pages; close() drops the connection instead. An unpacked extension
   doesn't update: a protocol change needs `bx chrome install` + reload in chrome://extensions.

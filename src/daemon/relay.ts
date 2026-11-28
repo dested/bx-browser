@@ -50,7 +50,16 @@ export interface RelayHello {
 interface Pending {
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
+  /** For the slow-request log: what was asked of which tab, and when. */
+  what: string;
+  sentAt: number;
+  warned: boolean;
 }
+
+/** How long the profiles that are ready wait for one that is still attaching. */
+const ALL_READY_GRACE_MS = 3000;
+/** A tab that hasn't answered for this long gets one log line (it holds up Playwright's connect). */
+const SLOW_MS = 10_000;
 
 interface ExtConn {
   id: number;
@@ -121,6 +130,7 @@ export class Relay {
   private nextSessionId = 1;
   private readonly waiters = new Set<() => void>();
   private closing = false;
+  private slowTimer: ReturnType<typeof setInterval> | null = null;
   /** BX_RELAY_LOG=1: every Playwright command and how long the tab took to answer. */
   private readonly trace = process.env["BX_RELAY_LOG"] === "1";
 
@@ -154,12 +164,15 @@ export class Relay {
       server.listen(this.port, "127.0.0.1", () => resolve());
     });
     this.server = server;
+    this.slowTimer = setInterval(() => this.watchSlow(), 2000);
+    this.slowTimer.unref();
     this.log(`relay listening on 127.0.0.1:${this.port}`);
   }
 
   async close(): Promise<void> {
     // Set first: the Playwright close below must not ask the extension to reattach.
     this.closing = true;
+    if (this.slowTimer) clearInterval(this.slowTimer);
     this.pw?.close();
     for (const conn of this.conns) conn.ws.close();
     const server = this.server;
@@ -175,17 +188,24 @@ export class Relay {
   async waitForLent(opts: { connectMs: number; readyMs: number }): Promise<void> {
     const started = Date.now();
     for (;;) {
-      if ([...this.conns].some((c) => c.ready && c.windows.length > 0)) return;
+      // Every connected profile that has lent something, not just the first: a profile still
+      // attaching while Playwright connects can hold the connect up. A slow one gets a grace
+      // period, then the ready ones go ahead without it.
+      const lending = [...this.conns].filter((c) => c.hello && c.hello.protocol === BRIDGE_PROTOCOL && c.windows.length > 0);
+      const ready = lending.filter((c) => c.ready).length;
+      const elapsed = Date.now() - started;
+      if (lending.length > 0 && ready === lending.length) return;
+      if (ready > 0 && elapsed >= ALL_READY_GRACE_MS) return;
       const outdated = [...this.conns].find((c) => c.hello && c.hello.protocol !== BRIDGE_PROTOCOL);
-      if (outdated?.hello) {
+      if (outdated?.hello && ready === 0) {
         throw new RelayError(
           "no_chrome",
           `the bx extension speaks protocol ${outdated.hello.protocol}, this bx ${BRIDGE_PROTOCOL}: run \`bx chrome install\`, then click reload on bx in chrome://extensions`,
         );
       }
       const anyConn = [...this.conns].some((c) => c.hello);
-      const limit = anyConn ? opts.readyMs : opts.connectMs;
-      const left = limit - (Date.now() - started);
+      const limit = ready > 0 ? ALL_READY_GRACE_MS : anyConn ? opts.readyMs : opts.connectMs;
+      const left = limit - elapsed;
       if (left <= 0) {
         throw new RelayError(
           "no_chrome",
@@ -399,9 +419,34 @@ export class Relay {
         reject(new Error("the bx extension disconnected"));
         return;
       }
-      conn.pending.set(id, { resolve, reject });
-      conn.ws.send(JSON.stringify(build(id)));
+      const msg = build(id);
+      const what = msg.type === "cdp" ? `${msg.method} on ${this.describeTab(conn, msg.tabId)}` : msg.type;
+      conn.pending.set(id, { resolve, reject, what, sentAt: Date.now(), warned: false });
+      conn.ws.send(JSON.stringify(msg));
     });
+  }
+
+  private describeTab(conn: ExtConn, tabId: number): string {
+    const url = this.tabs.get(`bx-${conn.id}-${tabId}`)?.targetInfo.url ?? "";
+    let host = "";
+    try {
+      host = new URL(url).host;
+    } catch {
+      host = url.slice(0, 40);
+    }
+    return `tab ${tabId}${host ? ` (${host})` : ""}`;
+  }
+
+  /** One line per request a tab sat on past SLOW_MS: names the tab that holds a connect up. */
+  private watchSlow(): void {
+    const now = Date.now();
+    for (const conn of this.conns) {
+      for (const pending of conn.pending.values()) {
+        if (pending.warned || now - pending.sentAt < SLOW_MS) continue;
+        pending.warned = true;
+        this.log(`slow: extension ${conn.id} hasn't answered ${pending.what} for ${Math.round((now - pending.sentAt) / 1000)} s`);
+      }
+    }
   }
 
   private announce(tab: RelayTab): void {

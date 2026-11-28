@@ -65,6 +65,11 @@ Sal's Chrome (any profile)                      bx daemon, profile "chrome"
    (bx.dested.com) read and closed. Fixed from it: titles of tabs open before bx attached read
    "(untitled)" (now read at attach), and the deadline names the attach step and says to retry.
    Still to hear from Sal: where the debugging bar shows, and whether anything took focus.
+   Two profiles (12 + 31 tabs): once, Playwright's connect hung 30 s while the second profile was still
+   attaching. The relay now waits for every lending profile to be ready (3 s grace, then the ready ones
+   go ahead) and logs `slow:` for any tab that sits on a request for 10 s. Three cold starts after: 43 tabs
+   opened in ~0.5 s. Note: the extension connects only while a bx --chrome daemon runs, so a profile shows
+   up in `bx --chrome status` only after a command starts the daemon.
 3. **Later, if it earns it:** detach after a few idle minutes so the debugging bar doesn't sit there until
    the daemon's 15-minute idle exit; an unlisted Web Store listing so updates arrive without a reload.
 
