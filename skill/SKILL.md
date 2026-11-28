@@ -131,9 +131,9 @@ the adapter. `BX_GPU` sets a default; `--chrome-arg <switch>` (repeatable) or
 
 ## The user's own Chrome: `bx --chrome`
 
-When a task needs the user's real, signed-in Chrome (their accounts and
-cookies, a site that refuses a fresh profile), use `--chrome` in place of
-`--profile`. It drives only the windows the user lent bx: they click the green
+Only when the user asks for their own Chrome in this conversation: never on
+your own, and never because a window happens to be lent. Then use `--chrome`
+in place of `--profile`. It drives only the windows the user lent bx: they click the green
 **bx** button in Chrome's toolbar on a window, and click it again to take it
 back. Every verb works the same (`bx --chrome els`, `open`, `click`, `snap`,
 `tab new`, `record`, `agent`).
