@@ -59,6 +59,8 @@ interface ExtConn {
   windows: LentWindow[];
   /** Every lent tab attached since the last welcome/reattach. */
   ready: boolean;
+  /** When the last welcome/reattach went out, for the attach timing in the log. */
+  askedAt: number;
   nextId: number;
   pending: Map<number, Pending>;
   connectedAt: number;
@@ -276,6 +278,7 @@ export class Relay {
       hello: null,
       windows: [],
       ready: false,
+      askedAt: 0,
       nextId: 1,
       pending: new Map(),
       connectedAt: Date.now(),
@@ -311,6 +314,7 @@ export class Relay {
       case "hello": {
         conn.hello = { protocol: msg.protocol, version: msg.version, userAgent: msg.userAgent };
         this.log(`extension ${conn.id} connected: v${msg.version}, protocol ${msg.protocol}`);
+        conn.askedAt = Date.now();
         this.sendExt(conn, { type: "welcome", protocol: BRIDGE_PROTOCOL });
         this.wake();
         return;
@@ -319,10 +323,14 @@ export class Relay {
         conn.windows = msg.windows;
         this.wake();
         return;
-      case "ready":
+      case "ready": {
         conn.ready = true;
+        let tabs = 0;
+        for (const tab of this.tabs.values()) if (tab.conn === conn) tabs++;
+        this.log(`extension ${conn.id} ready: ${tabs} tab${tabs === 1 ? "" : "s"} attached in ${Date.now() - conn.askedAt} ms`);
         this.wake();
         return;
+      }
       case "attached": {
         const sessionId = `bx-${conn.id}-${msg.tabId}`;
         const stale = this.tabs.get(sessionId);
@@ -452,6 +460,7 @@ export class Relay {
       if (this.closing) return;
       for (const conn of this.conns) {
         conn.ready = false;
+        conn.askedAt = Date.now();
         this.sendExt(conn, { type: "reattach" });
       }
     });

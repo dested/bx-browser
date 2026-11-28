@@ -58,9 +58,13 @@ Sal's Chrome (any profile)                      bx daemon, profile "chrome"
    a window's last tab would close the window. Left as is: a local process can fake the extension's Origin
    (it already owns the machine; a good connection now wins over a fake outdated one), and Playwright's
    rare Target.detachFromTarget on a bx tab lets go rather than closes. 8 tests, 8 of 8 three runs.
-2. **Live check on Sal's Chrome.** Load unpacked in one profile, lend a throwaway window, run els, snap,
-   tab new, a recording; note where the debugging bar shows (every tab, or only driven ones) and whether
-   anything takes focus.
+2. **Live check on Sal's Chrome.** 2026-11-28, Chrome 158: Sal lent his main window (21 tabs). Cold
+   start 1.6 s (the extension attached 21 tabs in 122-204 ms, Playwright opened them in ~345 ms); the very
+   first attach after loading the extension outran the 10 s deadline once, then never again. els and a
+   1792x700 snap of a background tab (Crowsnest's App Store page, logged in), a background `tab new`
+   (bx.dested.com) read and closed. Fixed from it: titles of tabs open before bx attached read
+   "(untitled)" (now read at attach), and the deadline names the attach step and says to retry.
+   Still to hear from Sal: where the debugging bar shows, and whether anything took focus.
 3. **Later, if it earns it:** detach after a few idle minutes so the debugging bar doesn't sit there until
    the daemon's 15-minute idle exit; an unlisted Web Store listing so updates arrive without a reload.
 

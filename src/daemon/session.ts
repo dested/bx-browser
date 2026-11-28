@@ -931,9 +931,15 @@ export class Session {
       this.relay = relay;
     }
     // A connected extension reconnects within a second; attaching a busy window takes longer.
+    step("wait for a lent window");
     await this.relay.waitForLent({ connectMs: 3500, readyMs: 15_000 });
+    const tabs = this.relay.status().tabs.length;
+    // A busy window takes a while; the attach carries on past a command's deadline, so the retry finds it done.
+    step(`attaching ${tabs} lent tab${tabs === 1 ? "" : "s"} (still going: run the command again in a few seconds)`);
+    const started = Date.now();
     const { chromium } = await import("playwright-core");
-    const browser = await chromium.connectOverCDP(this.relay.cdpUrl, { timeout: 15_000 });
+    const browser = await chromium.connectOverCDP(this.relay.cdpUrl, { timeout: 30_000 });
+    console.log(`[${new Date().toISOString()}] Playwright opened ${tabs} lent tab${tabs === 1 ? "" : "s"} in ${Date.now() - started} ms`);
     const context = browser.contexts()[0];
     if (!context) {
       await browser.close().catch(() => undefined);
@@ -943,6 +949,12 @@ export class Session {
     this.context = context;
     for (const page of context.pages()) this.track(page);
     context.on("page", (page) => this.onNewPage(page));
+    // Sal's tabs were open before bx came: no navigation will report their titles, so read them now
+    // (capped: a busy tab shouldn't hold up the first command).
+    await Promise.race([
+      Promise.all(context.pages().map((page) => this.readTitle(page))),
+      sleep(2000),
+    ]);
     browser.on("disconnected", () => {
       if (this.context === context) this.markDead("lost the relay connection");
     });
@@ -1047,6 +1059,8 @@ export class Session {
     const id = this.pageId(page);
     attachObservers(page, this.buffers, id);
     if (this.chrome && !this.bxOpened.has(page)) page.on("dialog", this.leaveDialog);
+    // A tab that was open before bx attached has no navigation to come; read its title now.
+    this.refreshTitle(page);
     const net: PageNet = { open: new Set<Request>(), lastChange: Date.now() };
     this.pageNet.set(page, net);
     page.on("request", (r) => {
@@ -1135,13 +1149,13 @@ export class Session {
    * read never answers, and nothing may wait on it.
    */
   private refreshTitle(page: Page): void {
+    void this.readTitle(page);
+  }
+
+  private async readTitle(page: Page): Promise<void> {
     const id = this.pageId(page);
-    page.title().then(
-      (title) => {
-        if (!page.isClosed()) this.titles.set(id, title);
-      },
-      () => undefined,
-    );
+    const title = await page.title().catch(() => null);
+    if (title !== null && !page.isClosed()) this.titles.set(id, title);
   }
 
   /** Pure bookkeeping: the title comes from the cache, never from the page. */
