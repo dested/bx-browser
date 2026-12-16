@@ -1,5 +1,9 @@
 # Updates
 
+## 2026-12-04 — Evaluated tinybrowser (Rust CDP browser) as a bx backend: not adopting
+Playwright suite on both engines: fixture 11/11 each; 6x less RAM, but 2-12x slower on JS-heavy sites,
+rendering not Chrome-faithful, no screencast/WebGL/extensions. plans/2026-12-04-tinybrowser-eval.md.
+
 ## 2026-11-27 — `bx --chrome`: drive the Chrome windows Sal lends through a bx extension
 Sal: the Claude-in-Chrome attempt (baton) was a failure, delete it; build a bx extension where he picks the
 windows bx may drive. Baton is gone (service, CLI, skill links, state, `W:\code\baton`; repo archived;
