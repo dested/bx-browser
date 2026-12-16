@@ -32,7 +32,9 @@
   `BX_RECORD_LIVE=<p> bun test tests/record.test.ts`. Needs Playwright's
   ffmpeg (auto-installed on first use).
 - **[cheap] Relay alone:** `bun test tests/relay.test.ts`, no browser. After touching daemon/relay.ts.
-- **[medium] bx --chrome:** `bun test tests/chrome.test.ts` — 13 tests, ~25 s, in WSL. Loads the extension into
+- **[medium] bx --chrome:** `bun test tests/chrome.test.ts` — 13 tests, ~25 s, in WSL. "a dialog on Sal's own tab is left for
+  him" failed once on 2026-12-16 and then passed 34 times (26 under load): if it fails again, keep
+  ~/.bx/logs/chrome.log, since it would mean bx answered one of Sal's dialogs. Loads the extension into
   Playwright's Chromium, lends its window, drives it through a real `chrome` daemon on relay port 7381.
   Needs `~/.cache/ms-playwright/chromium-*` (full Chromium); skips without it. Run after touching
   daemon/relay.ts, relayWire.ts or extension/. `BX_RELAY_LOG=1` traces every relayed command into

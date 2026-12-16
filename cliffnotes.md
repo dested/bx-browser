@@ -135,6 +135,9 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
 
 ## Gotchas
 
+- ⚠ Every daemon on the machine runs straight from this tree, so a half-finished edit under `src/` stops other
+  sessions' daemons from starting (2026-12-16: "does not provide an export named JOURNAL_DIR"; Bakeoff hit it).
+  Change an export and its users in one go, and keep `bun run typecheck` green between edits.
 - **One tree, two OSes (since 2026-11-04).** `W:\code\bx` is the only copy; Windows runs it through
   `\\wsl.localhost\sal\w\code\bx` links (bun global link, `W:\code\bx\dist` on the user PATH), so `node_modules` holds every
   platform's packages. Reinstall from scratch with `bun install --os='*' --cpu='*'`; never `bun install`
