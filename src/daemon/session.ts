@@ -2,12 +2,14 @@
 // launched, plus the ref registry that makes `bx click 3` work.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
   BUDGET,
   BX_DIR_NAME,
+  EXTENSION_DIR,
   PROFILES_DIR,
   SNAPS_DIR,
   type ActionLogEntry,
@@ -51,8 +53,8 @@ import {
 } from "./observe.ts";
 import { clearProfileLocks, describeClear } from "./orphans.ts";
 import { recordingSlug } from "./record.ts";
-import { Relay, RelayError, type RelayStatus } from "./relay.ts";
-import { BRIDGE_PORT, CHROME_PROFILE } from "./relayWire.ts";
+import { Relay, RelayError, type ChromeTabRef, type RelayStatus } from "./relay.ts";
+import { BRIDGE_PORT, CHROME_PROFILE, type CommandOutcome } from "./relayWire.ts";
 import type { Browser, BrowserContext, CDPSession, Dialog, Locator, Page, Request } from "playwright-core";
 
 type CmdOf<K extends Cmd["cmd"]> = Extract<Cmd, { cmd: K }>;
@@ -624,6 +626,20 @@ const FILLABLE = [
 // synthesize.ts matches this mark to emit a placeholder for redacted fills.
 const REDACTED_MARK = "•••";
 const HAS_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
+/** The version `bx chrome install` left in ~/.bx/extension (BX_EXTENSION_DIR), or null. */
+function installedExtensionVersion(): string | null {
+  try {
+    const dir = process.env["BX_EXTENSION_DIR"] ?? path.join(os.homedir(), BX_DIR_NAME, EXTENSION_DIR);
+    const manifest: unknown = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8"));
+    const version = typeof manifest === "object" && manifest !== null && "version" in manifest ? manifest.version : null;
+    return typeof version === "string" ? version : null;
+  } catch {
+    return null;
+  }
+}
+
+/** --chrome: how long after the relay announces a tab Playwright may take to open its page. */
+const PAGE_OPEN_MS = 2000;
 const OPAQUE_SCHEME = /^(about|data|file|chrome|blob):/i;
 
 function isSelectorish(value: string): boolean {
@@ -651,6 +667,8 @@ export interface SessionOptions {
   gpu?: string;
   /** --chrome-arg / BX_CHROME_ARGS: extra Chrome switches, passed as given. */
   chromeArgs?: string[];
+  /** --sound: launch without Playwright's headless --mute-audio. */
+  sound?: boolean;
 }
 
 /**
@@ -680,6 +698,7 @@ export class Session {
   readonly headless: boolean;
   readonly gpu: string | undefined;
   readonly chromeArgs: string[];
+  readonly sound: boolean;
   /** The adapter the last launch pinned for --gpu, and the switch that did it. */
   private gpuChoice: GpuChoice | null = null;
   private readonly profileDir: string;
@@ -737,6 +756,8 @@ export class Session {
   private readonly startedAt = Date.now();
   /** Opened on the first /debug read of a page, never by ordinary commands. */
   private readonly metricSessions = new WeakMap<Page, Promise<CDPSession>>();
+  /** --chrome: each page's CDP target id (targetIdOf). */
+  private readonly targetIds = new WeakMap<Page, Promise<string | null>>();
   /** In-flight requests per page, for wait --idle. */
   private readonly pageNet = new WeakMap<Page, PageNet>();
   /** Snapshot capture sessions (S4), separate from /debug's metric sessions. */
@@ -747,6 +768,7 @@ export class Session {
     this.headless = opts.headless;
     this.gpu = opts.gpu;
     this.chromeArgs = opts.chromeArgs ?? [];
+    this.sound = opts.sound ?? false;
     this.chrome = opts.profile === CHROME_PROFILE;
     const bx = path.join(os.homedir(), BX_DIR_NAME);
     this.profileDir = path.join(bx, PROFILES_DIR, opts.profile);
@@ -892,6 +914,7 @@ export class Session {
       viewport: { width: 1280, height: 800 },
       // 64 MB: an uncapped disk cache is most of a profile's ~84 MB.
       args: ["--disk-cache-size=67108864", ...(this.gpuChoice ? [this.gpuChoice.arg] : []), ...this.chromeArgs],
+      ...(this.sound ? { ignoreDefaultArgs: ["--mute-audio"] } : {}),
     };
     let context: BrowserContext;
     try {
@@ -926,6 +949,7 @@ export class Session {
       const relay = new Relay({
         port: Number.isInteger(port) && port > 0 ? port : BRIDGE_PORT,
         log: (line) => console.log(`[${new Date().toISOString()}] ${line}`),
+        installedVersion: installedExtensionVersion,
       });
       await relay.start();
       this.relay = relay;
@@ -973,8 +997,9 @@ export class Session {
       if (err instanceof RelayError) throw { code: err.code, message: err.message };
       throw err;
     });
-    const until = Date.now() + 5000;
-    while (context.pages().length < relay.announcedTabs() && Date.now() < until) await sleep(25);
+    // Bounded by when the last tab was announced, not by when this command came: a page that never opens
+    // may cost the commands right after it a moment, never every command from then on.
+    while (context.pages().length < relay.announced().tabs && Date.now() < relay.announced().lastAt + PAGE_OPEN_MS) await sleep(25);
   }
 
   /** `bx --chrome status`: the extensions, lent windows and tabs the relay sees. */
@@ -982,8 +1007,64 @@ export class Session {
     return this.relay ? this.relay.status() : null;
   }
 
+  /**
+   * --chrome: tells the extension that command `id` is running on a tab (the active one unless pinned), so
+   * the button and Sal Widgets can say so. Call the result when it ends; it returns where the command ran.
+   */
+  startActivity(id: number, tab: number | undefined): (last: CommandOutcome, endTab: number | undefined) => Promise<ChromeTabRef | undefined> {
+    const at = this.chrome ? this.pageById(tab) : undefined;
+    if (at) void this.targetIdOf(at).then((target) => target && this.relay?.activity(target, { id, running: true }));
+    return async (last, endTab) => {
+      if (!this.chrome) return undefined;
+      const page = at ?? this.pageById(endTab);
+      const target = page ? await this.targetIdOf(page) : null;
+      if (target) this.relay?.activity(target, { id, running: false, last });
+      const ranOn = this.pageById(endTab) ?? page;
+      const ref = ranOn ? await this.targetIdOf(ranOn) : null;
+      return ref ? this.relay?.tabRef(ref) : undefined;
+    };
+  }
+
+  /** A tab's url and title from what bx already knows; never asks the page. */
+  pageAt(tab: number | undefined): { url: string; title: string } | undefined {
+    const page = this.pageById(tab);
+    return page ? { url: page.url(), title: this.titles.get(this.pageId(page)) ?? "" } : undefined;
+  }
+
+  /** --chrome: is this tab one that stopped answering? */
+  async isStuck(tab: number | undefined): Promise<boolean> {
+    const page = this.chrome ? this.pageById(tab) : undefined;
+    const target = page ? await this.targetIdOf(page) : null;
+    const ref = target ? this.relay?.tabRef(target) : undefined;
+    return ref !== undefined && this.relay?.status().tabs.find((t) => t.tabId === ref.tabId && t.windowId === ref.windowId)?.state === "stuck";
+  }
+
+  private pageById(tab: number | undefined): Page | undefined {
+    if (!this.context) return undefined;
+    return tab === undefined ? this.activePage() : this.userPages().find((p) => this.pageIds.get(p) === tab);
+  }
+
+  /** --chrome: the page's CDP target id, which the relay knows its tabs by. The relay answers all of it itself. */
+  private targetIdOf(page: Page): Promise<string | null> {
+    const known = this.targetIds.get(page);
+    if (known) return known;
+    const read = (async (): Promise<string | null> => {
+      const cdp = await page.context().newCDPSession(page);
+      const { targetInfo } = await cdp.send("Target.getTargetInfo");
+      void cdp.detach().catch(() => undefined);
+      return targetInfo.targetId;
+    })().catch(() => null);
+    this.targetIds.set(page, read);
+    return read;
+  }
+
   /** context.newPage() for every tab bx opens itself (in --chrome they keep the dialog auto-dismiss). */
   private async openTab(context: BrowserContext): Promise<Page> {
+    if (this.relay) {
+      // Beside the tab bx is working on: five windows can be five accounts, and the newest lent one may be the wrong one.
+      const beside = this.active && !this.active.isClosed() ? await this.targetIdOf(this.active) : null;
+      this.relay.nextTabBeside(beside);
+    }
     const page = await context.newPage();
     this.markBxOpened(page);
     return page;
@@ -2312,6 +2393,7 @@ export class Session {
         ? { gpu: { requested: this.gpu, adapter: this.gpuChoice?.adapter.description ?? null, arg: this.gpuChoice?.arg ?? null } }
         : {}),
       ...(this.chromeArgs.length > 0 ? { chromeArgs: this.chromeArgs } : {}),
+      ...(this.sound ? { sound: true } : {}),
       ...(this.relay ? { chrome: this.relay.status() } : {}),
       browserRunning: this.browserRunning,
       pages,

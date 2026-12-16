@@ -1,6 +1,6 @@
 # bx — cliffnotes
 
-Last updated: 2026-11-27
+Last updated: 2026-12-16
 
 Purpose-built browser automation for Claude Code. A per-profile **daemon**
 (runs under **Node** — not Bun; see decisions.md) holds one real Chrome via
@@ -36,6 +36,7 @@ src/
     orphans.ts       orphan Chrome per profile, profile-lock clearing, snap pruning
     actionLog.ts     the action log, capped at the newest 1000 entries; absolute indexes, held during a recording
     debug.ts         /debug: Journal of every /cmd (in flight, last 200, totals, clients), process + loop counters, gc, heap snapshot
+    journalFile.ts   the command log on disk: ~/.bx/journal/<day>.jsonl, every finished command, 30 days
     hideWindows.ts   forces windowsHide on every child_process.spawn (imported first; stops ffmpeg console windows)
     distill.ts       els in-page scan: shadow DOM, same-origin iframes, modals, --diff, --clickables
     observe.ts       console/net circular buffers tagged by tab, net ids + netBody, per-action error marks
@@ -43,7 +44,8 @@ src/
     gpu.ts           --gpu: DXGI adapter lookup (PowerShell) → --use-adapter-luid, per launch
     relay.ts         bx --chrome: WS relay on :7311 — /extension (the bx extension, Origin-pinned) and
                      /cdp/<token> (Playwright); fakes browser-level CDP, forwards tab sessions, aliases
-                     newCDPSession; never forwards Browser.close, closes only bx-opened tabs
+                     newCDPSession; never forwards Browser.close, closes only bx-opened tabs. Asks every tab
+                     a question first and shows Playwright only those that answer (RelayTab.askedAt)
     relayWire.ts     extension ⇄ relay JSON messages (zod), BRIDGE_PROTOCOL, EXTENSION_ID; also bundled
                      into the extension
     record.ts        recording V1: start/stop/mark/save/status/distill, ring buffer, follow,
@@ -63,7 +65,8 @@ src/
   bench/agentSuite.ts  12 hidden-checked agent tasks → bench-agent-results.json
   bench/pages/       bench-only pages (modal, select, popup, filter, scroll, help)
 extension/           the bx Chrome extension (MV3): manifest.json (key pins the id), src/background.ts
-                     (lend/take back, chrome.debugger, CDP forwarding; own tsconfig), icons/
+                     (lend/take back, chrome.debugger, CDP forwarding, judge() = what the button says; own
+                     tsconfig), src/board.ts + boardWire.ts (the line to Sal Widgets' bx panel), icons/
 fixtures/app/        "TaskBox" test app served by the daemon at /fixture
 flows/examples/      canonical user-facing flow examples
 skill/SKILL.md       the Claude Code skill (installed via `bx install-skill`)
@@ -84,7 +87,8 @@ tests/observe.test.ts    ring wrap, tab filter, net entry lifecycle (no browser)
 tests/maintenance.test.ts  doctor/gc incl. junction safety (no browser)
 tests/gpu.test.ts    --gpu adapter parsing/choice, daemon launch argv (no browser, no DXGI)
 tests/chrome.test.ts bx --chrome end to end: Playwright's Chromium with the extension loaded, a lent
-                     window driven through a real chrome daemon (relay port 7391; skips without Chromium)
+                     window driven through a real chrome daemon (relay port 7381, panel 7382; skips without Chromium)
+tests/relay.test.ts  the relay alone: a fake extension and a fake Playwright, message order forced (port 7383)
 tests/script.test.ts, tests/target.test.ts  batch splitting, parseTarget (no browser)
 site/                bx.dested.com landing ("lines, not pages"; plans/2026-11-10-site-launch.md
                      has the visual system and where every number comes from). Vite + React +
@@ -116,6 +120,8 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
 | Agent behavior/system prompt | agent/driver.ts |
 | Flow verbs | flows/api.ts (+ synthesize.ts mapping) |
 | Recording/distill package | daemon/record.ts + daemon/harness/harness.ts |
+| What the toolbar button or Sal Widgets' bx panel says about a window | extension/src/background.ts judge() + BUTTON; contract in plans/2026-12-16-bx-widget.md |
+| The command log's fields | daemon/journalFile.ts JournalLine (add only: Sal Widgets reads it) |
 | bx --chrome (lending, attach, relay) | extension/src/background.ts, daemon/relay.ts, relayWire.ts (bump BRIDGE_PROTOCOL on a break) |
 | What a monitor sees (/debug payload) | protocol.ts "Debug surface" types, daemon/debug.ts collectDebug, session.ts debugInfo |
 
@@ -203,14 +209,24 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
   up to 3.5 s for the extension, then for a lent window (every lending profile ready, 3 s grace). Session.chrome guards every launch-only step
   (seedOsPasswordCheck, --gpu, profile locks, viewport) and every bringToFront. `context.close()` must
   never run in --chrome: it closes pages; close() drops the connection instead. An unpacked extension
-  doesn't update: a protocol change needs `bx chrome install` + reload in chrome://extensions.
+  doesn't update itself: `bx chrome install` (bump the manifest version), and the daemon tells a connected one
+  to reload (0.2.0 on; older ones need the reload click in chrome://extensions). Lent windows survive it.
+- ⚠ --chrome: one tab that never answers (an alert left open, a hung page) used to block Playwright's connect and
+  then cost 5 s on every command. The relay asks each tab `1` and announces it only once it answers; `status`
+  lists the others as stuck and they join when they recover. Don't announce a tab any other way, and don't
+  wait on page counts without a bound from `relay.announced().lastAt`.
+- ⚠ chrome.debugger delivers answers and events on separate paths, so an event can overtake an answer. Playwright
+  listens for execution contexts only after Page.getFrameTree is answered; one that slips in front is lost and
+  every later evaluate on that page hangs. The relay holds a session's events while that answer is out.
+- bx has no command that lends a window, on purpose: the toolbar button and the switch in Sal Widgets are Sal's
+  approval. Never add one. `tab new` opens beside the tab bx is working on, else in the newest lent window.
 - Daemons exit after `BX_IDLE_MINUTES` (default 15) with no /cmd and no active
   recording or background distill. `bx stop --all` sweeps every daemon and clears stale run files.
 - ⚠ Every Chrome launch must be preceded by `seedOsPasswordCheck(profileDir)`.
   On a cold profile, Chrome checks for a blank Windows password with a real
   (failed) interactive logon, and a burst of those locks the Windows account.
   Any new launch path must call it.
-- Launch prefs (`--headless`, `--gpu`, `--chrome-arg`, `BX_GPU`, `BX_CHROME_ARGS`) apply only when a
+- Launch prefs (`--headless`, `--gpu`, `--sound`, `--chrome-arg`, `BX_GPU`, `BX_CHROME_ARGS`) apply only when a
   command STARTS the daemon (client.ts launchArgs → daemon argv → Session). A running daemon keeps its
   own; a different `--gpu` gets a stderr note. `--gpu` re-resolves the adapter LUID on every launch,
   self-heal included. From WSL, env vars reach bx.exe only through WSLENV; prefer the flags.
@@ -240,6 +256,9 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
   unbroken stretch must hold it the same way.
 
 ## Routes / URLs
+
+- Sal Widgets' bx panel: ws://127.0.0.1:7312/chrome, served by Sal Widgets; the extension in each Chrome profile
+  connects to it (board.ts).
 
 - bx --chrome relay: 127.0.0.1:7311 — ws /extension (Origin chrome-extension://gfkmakpkaeipgjojafigkemjbchiejoc),
   ws /cdp/<token> (in-process Playwright only).

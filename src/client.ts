@@ -82,6 +82,7 @@ function toRunFile(v: unknown): RunFile | null {
   }
   const run: RunFile = { profile, pid, port, token, headless, startedAt };
   if (typeof v.gpu === "string") run.gpu = v.gpu;
+  if (v.sound === true) run.sound = true;
   if (Array.isArray(v.chromeArgs)) run.chromeArgs = v.chromeArgs.filter((a): a is string => typeof a === "string");
   return run;
 }
@@ -131,29 +132,36 @@ function rotateLog(logPath: string): void {
 }
 
 function modeNote(existing: RunFile, opts: { headless: boolean; explicit?: boolean }): void {
-  const note = modeNoteText(existing, { ...opts, gpu: launchPrefs.gpu });
+  const note = modeNoteText(existing, { ...opts, gpu: launchPrefs.gpu, sound: launchPrefs.sound });
   if (note !== null) process.stderr.write(note);
 }
 
-/** --gpu / --chrome-arg from this command line; only a daemon this process starts uses them. */
-let launchPrefs: { gpu?: string | undefined; chromeArgs: string[] } = { chromeArgs: [] };
+export interface LaunchPrefs {
+  gpu?: string | undefined;
+  chromeArgs: string[];
+  sound?: boolean | undefined;
+}
 
-export function setLaunchPrefs(prefs: { gpu?: string | undefined; chromeArgs: string[] }): void {
+/** --gpu / --chrome-arg / --sound from this command line; only a daemon this process starts uses them. */
+let launchPrefs: LaunchPrefs = { chromeArgs: [] };
+
+export function setLaunchPrefs(prefs: LaunchPrefs): void {
   launchPrefs = prefs;
 }
 
 /**
- * The daemon argv for GPU and extra Chrome switches: the command line's
+ * The daemon argv for GPU, sound and extra Chrome switches: the command line's
  * --gpu wins over BX_GPU; BX_CHROME_ARGS (whitespace-separated) comes before
  * any --chrome-arg, so a flag can override an env switch.
  */
 export function launchArgs(
-  prefs: { gpu?: string | undefined; chromeArgs: string[] },
+  prefs: LaunchPrefs,
   env: { BX_GPU?: string | undefined; BX_CHROME_ARGS?: string | undefined },
 ): string[] {
   const out: string[] = [];
   const gpu = prefs.gpu ?? (env.BX_GPU?.trim() || undefined);
   if (gpu !== undefined) out.push("--gpu", gpu);
+  if (prefs.sound === true) out.push("--sound");
   const fromEnv = (env.BX_CHROME_ARGS ?? "").split(/\s+/).filter((a) => a.startsWith("--"));
   for (const arg of [...fromEnv, ...prefs.chromeArgs]) out.push("--chrome-arg", arg);
   return out;

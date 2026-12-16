@@ -13,7 +13,7 @@ import * as path from "node:path";
 import { CliError } from "../src/argv/errors.ts";
 import { extractGlobals, type Globals, modeNoteText, repairMsysArgs, wantsHelp } from "../src/argv/parse.ts";
 import { serveArgv } from "../src/argv/serve.ts";
-import { readRunFile } from "../src/client.ts";
+import { launchArgs, readRunFile } from "../src/client.ts";
 import { isServed, runVerb, type VerbIO } from "../src/argv/verbs.ts";
 import type { ActionResult, ArgvResponse, Cmd, CmdResult } from "../src/protocol.ts";
 
@@ -25,6 +25,7 @@ function globals(over: Partial<Globals> = {}): Globals {
     headless: undefined,
     gpu: undefined,
     chromeArgs: [],
+    sound: false,
     json: false,
     deadlineMs: undefined,
     batch: false,
@@ -79,6 +80,7 @@ describe("parse", () => {
       headless: true,
       gpu: undefined,
       chromeArgs: [],
+      sound: false,
       json: true,
       deadlineMs: 2000,
       batch: false,
@@ -110,6 +112,18 @@ describe("parse", () => {
     expect(modeNoteText(run, { headless: false, gpu: "nvidia" })).toBeNull();
     expect(modeNoteText(run, { headless: false, gpu: "intel" })).toContain("started with --gpu nvidia");
     expect(modeNoteText({ profile: "r", headless: false }, { headless: false, gpu: "4090" })).toContain("with no --gpu");
+  });
+
+  test("--sound is a global, refused with --chrome; a muted headless daemon gets a note", () => {
+    const { globals: g, rest } = extractGlobals(["open", "--sound", "https://a.test"]);
+    expect(g.sound).toBe(true);
+    expect(rest).toEqual(["open", "https://a.test"]);
+    expect(() => extractGlobals(["--chrome", "--sound", "tabs"])).toThrow(CliError);
+    expect(launchArgs({ chromeArgs: [], sound: true }, {})).toEqual(["--sound"]);
+    const muted = { profile: "r", headless: true };
+    expect(modeNoteText(muted, { headless: true, sound: true })).toContain("without --sound");
+    expect(modeNoteText({ ...muted, sound: true }, { headless: true, sound: true })).toBeNull();
+    expect(modeNoteText(muted, { headless: true })).toBeNull();
   });
 
   test("bad globals are usage errors", () => {

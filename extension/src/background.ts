@@ -4,16 +4,23 @@
 // this worker carries CDP between those tabs and the daemon's relay
 // (src/daemon/relay.ts). Nothing outside a lent window is ever attached.
 //
+// The button says what is true of the tab in front (judge()), and Sal Widgets'
+// bx panel (board.ts) shows the same for every window, with a switch for each.
+// Lending is Sal's approval: the button and that switch are the only two ways.
+//
 // Built by `bx chrome install` (Bun.build) into ~/.bx/extension/background.js.
 
 import {
   BRIDGE_PORT,
   BRIDGE_PROTOCOL,
   DaemonMsgSchema,
+  type CommandOutcome,
   type DaemonMsg,
   type ExtMsg,
   type LentWindow,
 } from "../../src/daemon/relayWire.ts";
+import { Board } from "./board.ts";
+import type { BoardWindow, WindowState } from "./boardWire.ts";
 
 interface Attached {
   windowId: number;
@@ -32,6 +39,19 @@ const byBx = new Set<number>();
 /** Windows lent because a driven tab opened them (popups): never where bx opens its own tabs. */
 const popups = new Set<number>();
 
+/** What the daemon says of the attached tabs: which answer it (null: it hasn't said) and which don't. */
+let readyTabs: Set<number> | null = null;
+const stuckTabs = new Set<number>();
+/** Commands running now: daemon command id → tab. */
+const running = new Map<number, number>();
+/** Each window's last finished command, and when its last one ended. */
+const windowWork = new Map<number, { last: CommandOutcome; endedAt: number }>();
+/** When Sal last had each window in front. Persisted with `lent`. */
+const focusedAt = new Map<number, number>();
+/** This Chrome profile, for the command log and the panel: our own random id, and its account. */
+let browserId = "";
+let email = "";
+
 let port = BRIDGE_PORT;
 let ws: WebSocket | null = null;
 /** The daemon answered hello with a matching protocol. */
@@ -43,7 +63,10 @@ let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
 const COLOR_ON = "#07663a";
 const COLOR_WAIT = "#a86200";
 const COLOR_BAD = "#d92d20";
+const COLOR_RUN = "#1d4ed8";
 const RECONNECT_MS = 1000;
+/** Windows carried over an update's reload are only good right after it. */
+const RESUME_MS = 60_000;
 // Any extension API call resets the worker's 30 s idle timer.
 const KEEPALIVE_MS = 20_000;
 
@@ -52,9 +75,21 @@ const KEEPALIVE_MS = 20_000;
 // ---------------------------------------------------------------------------
 
 const ready = (async (): Promise<void> => {
-  const local = await chrome.storage.local.get("port");
+  const local = await chrome.storage.local.get(["port", "browserId", "resume"]);
   if (typeof local["port"] === "number") port = local["port"];
-  const session = await chrome.storage.session.get(["lent", "byBx", "popups"]);
+  if (typeof local["browserId"] === "string") browserId = local["browserId"];
+  else {
+    browserId = crypto.randomUUID();
+    await chrome.storage.local.set({ browserId });
+  }
+  email = (await chrome.identity.getProfileUserInfo({ accountStatus: "ANY" }).catch(() => ({ email: "" }))).email;
+  // An update reloads this worker (onDaemon "reload"), which empties storage.session: carry the windows over.
+  const resume: unknown = local["resume"];
+  if (resume !== undefined) await chrome.storage.local.remove("resume");
+  const session =
+    isRecord(resume) && typeof resume["at"] === "number" && Date.now() - resume["at"] < RESUME_MS
+      ? resume
+      : await chrome.storage.session.get(["lent", "byBx", "popups", "focusedAt"]);
   const windows = new Set((await chrome.windows.getAll()).map((w) => w.id));
   const saved: unknown = session["lent"];
   if (Array.isArray(saved)) {
@@ -66,6 +101,14 @@ const ready = (async (): Promise<void> => {
   }
   const savedTabs: unknown = session["byBx"];
   if (Array.isArray(savedTabs)) for (const id of savedTabs) if (typeof id === "number") byBx.add(id);
+  const savedFocus: unknown = session["focusedAt"];
+  if (Array.isArray(savedFocus)) {
+    for (const entry of savedFocus) {
+      if (!Array.isArray(entry)) continue;
+      const [windowId, at]: unknown[] = entry;
+      if (typeof windowId === "number" && typeof at === "number" && windows.has(windowId)) focusedAt.set(windowId, at);
+    }
+  }
   const savedPopups: unknown = session["popups"];
   if (Array.isArray(savedPopups)) for (const id of savedPopups) if (typeof id === "number" && lent.has(id)) popups.add(id);
   // A restarted worker may still hold debugger sessions it no longer knows about.
@@ -77,9 +120,13 @@ const ready = (async (): Promise<void> => {
   await refresh();
 })();
 
-async function persist(): Promise<void> {
+function saved(): Record<string, unknown> {
   const windows: LentWindow[] = [...lent].map(([windowId, lentAt]) => ({ windowId, lentAt }));
-  await chrome.storage.session.set({ lent: windows, byBx: [...byBx], popups: [...popups] });
+  return { lent: windows, byBx: [...byBx], popups: [...popups], focusedAt: [...focusedAt] };
+}
+
+async function persist(): Promise<void> {
+  await chrome.storage.session.set(saved());
 }
 
 // ---------------------------------------------------------------------------
@@ -190,15 +237,24 @@ async function attachOnce(tabId: number): Promise<boolean> {
   };
   if (tab.openerTabId !== undefined) msg.openerTabId = tab.openerTabId;
   send(msg);
-  void badge(tabId, tab.windowId);
+  changed();
   return true;
 }
 
 /** Detach bx from a tab and tell the daemon; the tab stays open. */
 async function release(tabId: number, reason: string): Promise<void> {
   if (!attached.delete(tabId)) return;
+  forget(tabId);
   await chrome.debugger.detach({ tabId }).catch(() => undefined);
   send({ type: "detached", tabId, reason });
+}
+
+/** bx is off this tab: nothing the daemon said about it holds any more. */
+function forget(tabId: number): void {
+  readyTabs?.delete(tabId);
+  stuckTabs.delete(tabId);
+  for (const [id, at] of [...running]) if (at === tabId) running.delete(id);
+  changed();
 }
 
 async function detachAll(reason: string): Promise<void> {
@@ -216,6 +272,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 chrome.debugger.onDetach.addListener((source, reason) => {
   const tabId = source.tabId;
   if (tabId === undefined || !attached.delete(tabId)) return;
+  forget(tabId);
   send({ type: "detached", tabId, reason });
   // Cancel on Chrome's "started debugging this browser" bar: Sal wants everything back.
   if (reason === "canceled_by_user") {
@@ -257,9 +314,12 @@ chrome.tabs.onCreated.addListener((tab) => {
 
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
   void ready.then(async () => {
+    // A navigation also clears the tab's own badge and title.
+    if (change.status !== undefined || change.url !== undefined || change.title !== undefined) changed();
     if (!lent.has(tab.windowId)) return;
+    // A driven tab can be sent to one of Chrome's own pages without Chrome detaching it.
+    if (change.url !== undefined && !drivable(change.url)) return release(tabId, "went to one of Chrome's own pages");
     if (change.url !== undefined || change.status === "complete" || change.discarded === false) await attach(tabId);
-    if (change.status !== undefined) await badge(tabId, tab.windowId);
   });
 });
 
@@ -280,6 +340,7 @@ chrome.tabs.onAttached.addListener((tabId, info) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  changed();
   released.delete(tabId);
   if (byBx.delete(tabId)) void persist();
 });
@@ -293,7 +354,10 @@ chrome.tabs.onReplaced.addListener((added, removed) => {
 
 chrome.windows.onRemoved.addListener((windowId) => {
   void ready.then(async () => {
+    focusedAt.delete(windowId);
+    windowWork.delete(windowId);
     if (lent.has(windowId)) await takeBack(windowId, "window closed");
+    changed();
   });
 });
 
@@ -322,10 +386,18 @@ async function refresh(): Promise<void> {
     reconnectTimer = null;
     const open = ws;
     ws = null;
-    welcomed = false;
+    disconnected();
     open?.close();
   }
-  await badges();
+  changed();
+}
+
+/** No daemon any more: nothing it said holds. */
+function disconnected(): void {
+  welcomed = false;
+  readyTabs = null;
+  stuckTabs.clear();
+  running.clear();
 }
 
 function connect(): void {
@@ -338,6 +410,7 @@ function connect(): void {
       protocol: BRIDGE_PROTOCOL,
       version: chrome.runtime.getManifest().version,
       userAgent: navigator.userAgent,
+      browserId,
     });
     sendWindows();
   };
@@ -347,7 +420,7 @@ function connect(): void {
   socket.onclose = () => {
     if (ws !== socket) return;
     ws = null;
-    welcomed = false;
+    disconnected();
     void (async () => {
       await detachAll("bx disconnected");
       if (lent.size > 0) {
@@ -356,7 +429,7 @@ function connect(): void {
           connect();
         }, RECONNECT_MS);
       }
-      await badges();
+      changed();
     })();
   };
 }
@@ -375,14 +448,37 @@ async function onDaemon(raw: string): Promise<void> {
     case "welcome": {
       if (msg.protocol !== BRIDGE_PROTOCOL) {
         mismatch = `bx speaks protocol ${msg.protocol}, this extension ${BRIDGE_PROTOCOL}: run bx chrome install, then reload bx in chrome://extensions`;
-        await badges();
+        changed();
         return;
       }
       mismatch = null;
       welcomed = true;
       for (const windowId of lent.keys()) await attachWindow(windowId);
       send({ type: "ready" });
-      await badges();
+      changed();
+      return;
+    }
+    case "reload": {
+      // Once per version: a reload that doesn't bring it (another folder is loaded) must not loop.
+      const { reloadedFor } = await chrome.storage.local.get("reloadedFor");
+      if (reloadedFor === msg.version || msg.version === chrome.runtime.getManifest().version) return;
+      await chrome.storage.local.set({ reloadedFor: msg.version, resume: { at: Date.now(), ...saved() } });
+      chrome.runtime.reload();
+      return;
+    }
+    case "tabs": {
+      readyTabs = new Set(msg.ready);
+      stuckTabs.clear();
+      for (const tabId of msg.stuck) stuckTabs.add(tabId);
+      changed();
+      return;
+    }
+    case "activity": {
+      if (msg.running) running.set(msg.id, msg.tabId);
+      else running.delete(msg.id);
+      const windowId = attached.get(msg.tabId)?.windowId;
+      if (windowId !== undefined && msg.last) windowWork.set(windowId, { last: msg.last, endedAt: Date.now() });
+      changed();
       return;
     }
     case "reattach": {
@@ -403,7 +499,7 @@ async function onDaemon(raw: string): Promise<void> {
       return;
     }
     case "createTab": {
-      const windowId = homeWindow();
+      const windowId = msg.windowId !== undefined && lent.has(msg.windowId) ? msg.windowId : homeWindow();
       if (windowId === undefined) {
         send({ type: "result", id: msg.id, error: "no window is lent to bx" });
         return;
@@ -452,34 +548,174 @@ async function onDaemon(raw: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// The toolbar button
+// What's true of each window: the toolbar button and Sal Widgets' panel
 // ---------------------------------------------------------------------------
 
-async function badges(): Promise<void> {
-  for (const tab of await chrome.tabs.query({})) if (tab.id !== undefined) await badge(tab.id, tab.windowId);
+/** A window counts as working this long after its last command, so a burst of them doesn't flicker. */
+const WORKING_TAIL_MS = 3000;
+const PAINT_MS = 50;
+
+interface Verdict {
+  state: WindowState;
+  why: string;
 }
 
-async function badge(tabId: number, windowId: number): Promise<void> {
-  const on = lent.has(windowId);
-  let text = "";
-  let color = COLOR_ON;
-  let title = "Lend this window to bx";
-  if (on && mismatch) {
-    text = "!";
-    color = COLOR_BAD;
-    title = mismatch;
-  } else if (on && welcomed) {
-    text = "bx";
-    title = "bx is driving this window. Click to take it back";
-  } else if (on) {
-    text = "bx";
-    color = COLOR_WAIT;
-    title = "Lent to bx, no bx --chrome running. Click to take it back";
+const BLOCKED = {
+  own: "Chrome keeps extensions out of this page",
+  stuck: "This tab isn't answering: close its alert or reload it",
+  letGo: "bx let go of this tab",
+  attach: "bx couldn't attach to this tab",
+} as const;
+
+/** What bx can do with this window right now, judged by the tab in front. Off, or ready, only when it's true. */
+function judge(windowId: number, front: chrome.tabs.Tab | undefined): Verdict {
+  if (!lent.has(windowId)) return { state: "off", why: "" };
+  if (!welcomed) return { state: "waiting", why: "" };
+  if (busyTabs(windowId) || Date.now() - (windowWork.get(windowId)?.endedAt ?? 0) < WORKING_TAIL_MS) return { state: "working", why: "" };
+  const id = front?.id;
+  if (!front || id === undefined) return { state: "waiting", why: "" };
+  const url = front.pendingUrl || front.url;
+  if (url && !drivable(url)) return { state: "blocked", why: BLOCKED.own };
+  if (attached.has(id)) {
+    if (stuckTabs.has(id)) return { state: "blocked", why: BLOCKED.stuck };
+    // A daemon from before 0.2.0 never says which tabs answer.
+    return readyTabs === null || readyTabs.has(id) ? { state: "ready", why: "" } : { state: "waiting", why: "" };
   }
-  await chrome.action.setBadgeText({ tabId, text }).catch(() => undefined);
-  await chrome.action.setBadgeBackgroundColor({ tabId, color }).catch(() => undefined);
-  await chrome.action.setTitle({ tabId, title }).catch(() => undefined);
+  if (attaching.has(id)) return { state: "waiting", why: "" };
+  if (released.has(id)) return { state: "blocked", why: BLOCKED.letGo };
+  return { state: "blocked", why: BLOCKED.attach };
 }
+
+function busyTabs(windowId: number): boolean {
+  for (const tabId of running.values()) if (attached.get(tabId)?.windowId === windowId) return true;
+  return false;
+}
+
+let painting: ReturnType<typeof setTimeout> | null = null;
+let tailTimer: ReturnType<typeof setTimeout> | null = null;
+let answerBoard = false;
+/** One paint at a time, so an older look at the windows never lands after a newer one. */
+let painted: Promise<void> = Promise.resolve();
+
+/** Something the button or the panel shows may have changed; a burst is painted once. */
+function changed(opts: { answer?: boolean } = {}): void {
+  if (opts.answer) answerBoard = true;
+  painting ??= setTimeout(() => {
+    painting = null;
+    painted = painted.then(() => ready).then(paint).catch(() => undefined);
+  }, PAINT_MS);
+}
+
+async function paint(): Promise<void> {
+  const windows = await chrome.windows.getAll({ populate: true, windowTypes: ["normal", "popup"] });
+  const rows: BoardWindow[] = [];
+  let tail = 0;
+  for (const window of windows) {
+    const windowId = window.id;
+    if (windowId === undefined || window.incognito) continue;
+    const tabs = window.tabs ?? [];
+    const front = tabs.find((t) => t.active);
+    const verdict = judge(windowId, front);
+    const work = windowWork.get(windowId);
+    if (front?.id !== undefined) await button(front.id, verdict, work?.last);
+    if (verdict.state === "working" && work) tail = Math.max(tail, work.endedAt + WORKING_TAIL_MS - Date.now());
+    rows.push({
+      windowId,
+      title: front?.title ?? "",
+      host: hostOf(front?.url),
+      tabs: tabs.length,
+      focusedAt: focusedAt.get(windowId) ?? 0,
+      on: lent.has(windowId),
+      onSince: lent.get(windowId) ?? 0,
+      ...verdict,
+      stuck: tabs
+        .filter((t) => t.id !== undefined && attached.has(t.id) && stuckTabs.has(t.id))
+        .map((t) => ({ title: t.title ?? "", host: hostOf(t.url) })),
+      last: work?.last ?? null,
+    });
+  }
+  // "working" ends by time alone: look again when it does.
+  if (tailTimer) clearTimeout(tailTimer);
+  tailTimer = tail > 0 ? setTimeout(() => changed(), tail + 10) : null;
+  const force = answerBoard;
+  answerBoard = false;
+  board.send(
+    {
+      type: "state",
+      v: 1,
+      browser: { id: browserId, email, extension: chrome.runtime.getManifest().version },
+      bx: mismatch ? "outdated" : welcomed ? "connected" : "idle",
+      bxDetail: mismatch ?? "",
+      windows: rows,
+    },
+    force,
+  );
+}
+
+async function button(tabId: number, { state, why }: Verdict, last: CommandOutcome | undefined): Promise<void> {
+  const look = mismatch && state !== "off" ? { text: "!", color: COLOR_BAD, title: mismatch } : BUTTON[state];
+  const lines = [why === "" ? look.title : `On, but bx can't drive this tab. ${why}`];
+  if (last && state !== "off") lines.push(`Last: ${last.summary}, ${last.ok ? "done" : "failed"} at ${new Date(last.at).toLocaleTimeString()}${last.by ? ` (${last.by})` : ""}`);
+  await chrome.action.setBadgeText({ tabId, text: look.text }).catch(() => undefined);
+  await chrome.action.setBadgeBackgroundColor({ tabId, color: look.color }).catch(() => undefined);
+  await chrome.action.setTitle({ tabId, title: lines.join("\n") }).catch(() => undefined);
+}
+
+const BUTTON: Record<WindowState, { text: string; color: string; title: string }> = {
+  off: { text: "", color: COLOR_ON, title: "Off. Click to let bx drive this window" },
+  waiting: { text: "on", color: COLOR_WAIT, title: "On. No bx is running, so nothing is driving it. Click to turn off" },
+  ready: { text: "on", color: COLOR_ON, title: "On. bx can drive this tab. Click to turn off" },
+  working: { text: "run", color: COLOR_RUN, title: "bx is working in this window. Click to turn off" },
+  blocked: { text: "!", color: COLOR_BAD, title: "On, but bx can't drive this tab" },
+};
+
+// ---------------------------------------------------------------------------
+// Sal Widgets' panel: every window, each with a switch
+// ---------------------------------------------------------------------------
+
+const board = new Board({
+  open: () => changed(),
+  message: (msg) => {
+    void ready.then(async () => {
+      switch (msg.type) {
+        case "set": {
+          if (await windowExists(msg.windowId)) {
+            if (msg.on && !lent.has(msg.windowId)) await lend(msg.windowId);
+            if (!msg.on && lent.has(msg.windowId)) await takeBack(msg.windowId, "taken back");
+          }
+          changed({ answer: true });
+          return;
+        }
+        case "focus": {
+          const window = await chrome.windows.get(msg.windowId).catch(() => undefined);
+          if (!window) return;
+          await chrome.windows.update(msg.windowId, window.state === "minimized" ? { state: "normal", focused: true } : { focused: true });
+          return;
+        }
+      }
+    });
+  },
+});
+
+async function windowExists(windowId: number): Promise<boolean> {
+  return (await chrome.windows.get(windowId).catch(() => undefined)) !== undefined;
+}
+
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+  void ready.then(async () => {
+    focusedAt.set(windowId, Date.now());
+    await persist();
+    changed();
+  });
+});
+
+chrome.windows.onCreated.addListener(() => {
+  void ready.then(() => board.connect());
+  changed();
+});
+chrome.tabs.onActivated.addListener(() => changed());
+chrome.tabs.onDetached.addListener(() => changed());
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -487,6 +723,14 @@ async function badge(tabId: number, windowId: number): Promise<void> {
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function hostOf(url: string | undefined): string {
+  try {
+    return url ? new URL(url).hostname : "";
+  } catch {
+    return "";
+  }
 }
 
 function asParams(v: unknown): Record<string, unknown> | undefined {
@@ -508,11 +752,22 @@ const hooks = {
     await detachAll("port changed");
     const open = ws;
     ws = null;
-    welcomed = false;
+    disconnected();
     open?.close();
     await refresh();
   },
   state: () => ({ lent: [...lent], attached: [...attached.keys()], welcomed, port }),
   windows: async () => (await chrome.windows.getAll()).map((w) => w.id),
+  setBoardPort: (value: number) => ready.then(() => board.setPort(value)),
+  button: async (windowId: number) => {
+    const [front] = await chrome.tabs.query({ windowId, active: true });
+    if (front?.id === undefined) return null;
+    return { text: await chrome.action.getBadgeText({ tabId: front.id }), title: await chrome.action.getTitle({ tabId: front.id }) };
+  },
 };
 Object.assign(globalThis, { bx: hooks });
+
+void ready.then(() => {
+  board.connect();
+  changed();
+});

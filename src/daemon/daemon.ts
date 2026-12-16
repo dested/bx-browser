@@ -1,7 +1,7 @@
 // bx daemon: one process per profile, holds the browser, speaks localhost HTTP.
 // Started detached by the CLI; stdout is redirected to ~/.bx/logs/<profile>.log.
 //
-//   node src/daemon/daemon.ts --profile <name> [--headless] [--gpu <pref>] [--chrome-arg <switch>]...
+//   node src/daemon/daemon.ts --profile <name> [--headless] [--gpu <pref>] [--sound] [--chrome-arg <switch>]...
 //
 // Runtime-neutral on purpose (node:http, node:fs — no Bun.* APIs): Playwright
 // cannot drive Chrome from Bun, so the daemon must be able to run under Node.
@@ -22,6 +22,7 @@ import {
   CmdSchema,
   DEADLINE_HEADER,
   DEFAULT_DEADLINE_MS,
+  JOURNAL_DIR,
   LOGS_DIR,
   PROFILES_DIR,
   RUN_DIR,
@@ -45,6 +46,7 @@ import {
   recordingSlug,
 } from "./record.ts";
 import { collectDebug, heapSnapshot, Journal, parseClientTag, runGc } from "./debug.ts";
+import { JournalFile, openJournalDir, stripUrls } from "./journalFile.ts";
 import { pruneSnaps, snapDays } from "./orphans.ts";
 import { serveArgv } from "../argv/serve.ts";
 
@@ -76,16 +78,19 @@ const CONTENT_TYPES: Record<string, string> = {
   ".png": "image/png",
 };
 
-function parseArgs(argv: string[]): { profile: string; headless: boolean; gpu?: string; chromeArgs: string[] } {
+function parseArgs(argv: string[]): { profile: string; headless: boolean; gpu?: string; chromeArgs: string[]; sound: boolean } {
   let profile = "default";
   let headless = false;
   let gpu: string | undefined;
   const chromeArgs: string[] = [];
+  let sound = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const next = argv[i + 1];
     if (arg === "--headless") {
       headless = true;
+    } else if (arg === "--sound") {
+      sound = true;
     } else if (next === undefined) {
       continue;
     } else if (arg === "--profile") {
@@ -99,7 +104,7 @@ function parseArgs(argv: string[]): { profile: string; headless: boolean; gpu?: 
       i++;
     }
   }
-  return gpu === undefined ? { profile, headless, chromeArgs } : { profile, headless, gpu, chromeArgs };
+  return { profile, headless, chromeArgs, sound, ...(gpu === undefined ? {} : { gpu }) };
 }
 
 function log(msg: string): void {
@@ -204,7 +209,7 @@ function withDeadline<T>(work: Promise<T>, ms: number, tracker: { label: string 
   return Promise.race([work, expired]).finally(() => clearTimeout(timer));
 }
 
-const { profile, headless, gpu, chromeArgs } = parseArgs(process.argv.slice(2));
+const { profile, headless, gpu, chromeArgs, sound } = parseArgs(process.argv.slice(2));
 const bxDir = path.join(os.homedir(), BX_DIR_NAME);
 const runFile = path.join(bxDir, RUN_DIR, `${profile}.json`);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -220,9 +225,29 @@ void pruneSnaps(path.join(bxDir, SNAPS_DIR)).then((r) => {
 });
 
 const token = randomBytes(24).toString("hex");
-const session = new Session(gpu === undefined ? { profile, headless, chromeArgs } : { profile, headless, gpu, chromeArgs });
+const session = new Session({ profile, headless, chromeArgs, sound, ...(gpu === undefined ? {} : { gpu }) });
 const journal = new Journal();
 const bootAt = Date.now();
+const journalDir = path.join(bxDir, JOURNAL_DIR);
+const journalFile = new JournalFile({
+  dir: journalDir,
+  profile,
+  run: `${process.pid}-${bootAt}`,
+  onError: (err) => log(`command log: ${String(err)}`),
+});
+try {
+  openJournalDir(journalDir);
+} catch (err) {
+  log(`command log: ${String(err)}`);
+}
+
+/** Commands about bx itself, not about a tab: they don't make a window "working". */
+const ABOUT_BX: ReadonlySet<Cmd["cmd"]> = new Set(["status", "tabs", "actionLog", "recordStatus", "recordDistill"]);
+
+/** The last folder of a client's cwd, in either slash: what Sal calls the project. */
+function projectOf(cwd: string | undefined): string {
+  return cwd?.split(/[\\/]/).filter((part) => part !== "").at(-1) ?? "";
+}
 
 async function dispatch(cmd: Cmd): Promise<unknown> {
   switch (cmd.cmd) {
@@ -307,17 +332,21 @@ async function runCmd(
   const parsed = CmdSchema.safeParse(body);
   if (!parsed.success) return fail({ code: "bad_request", message: parsed.error.message });
   const cmd = parsed.data;
-  const id = journal.begin(cmd, parseClientTag(clientHeader));
+  const client = parseClientTag(clientHeader);
+  const id = journal.begin(cmd, client);
   let failure: BxError | null = null;
+  let ranOn: number | undefined;
   const relaunchesBefore = session.relaunches;
   const startedAt = Date.now();
   const pinned = "tab" in cmd ? cmd.tab : undefined;
+  const endActivity = ABOUT_BX.has(cmd.cmd) ? null : session.startActivity(id, pinned);
   try {
     const tracker = { label: cmd.cmd };
     const work = steps.run(tracker, () => dispatch(cmd));
     const limit = deadlineFor(cmd, deadlineHeader);
     const data = limit === null ? await work : await withDeadline(work, limit, tracker);
     const tab = pinned ?? resultTab(data) ?? session.activeTabId;
+    ranOn = tab;
     const settled = resultSettle(data);
     log(`${cmd.cmd} ok ${Date.now() - startedAt}ms${tab === undefined ? "" : ` tab=${tab}`}${settled === undefined ? "" : ` settle=${settled}ms`}`);
     const envelope: CmdResult = { ok: true, data };
@@ -327,11 +356,24 @@ async function runCmd(
     await session.noteFailure(err);
     failure = toBxError(err);
     const tab = pinned ?? session.activeTabId;
+    ranOn = tab;
+    if (failure.code === "deadline" && (await session.isStuck(tab))) {
+      failure = { ...failure, message: `${failure.message}: this tab isn't answering (an alert left open, or a hung page); bx works on the others` };
+    }
     log(`${cmd.cmd} failed: ${failure.code} ${failure.message} (${Date.now() - startedAt}ms${tab === undefined ? "" : ` tab=${tab}`})`);
     return fail(failure);
   } finally {
-    journal.end(id, failure);
+    const done = journal.end(id, failure);
     lastActivity = Date.now();
+    if (done) {
+      const page = endActivity ? session.pageAt(ranOn) : undefined;
+      const last = { summary: stripUrls(done.summary), ok: done.ok, error: stripUrls(done.error ?? ""), at: Date.now(), by: projectOf(client?.cwd) };
+      // After the answer is on its way: the log never makes a command wait.
+      void (endActivity ? endActivity(last, ranOn) : Promise.resolve(undefined)).then(
+        (chrome) => journalFile.write(done, { client, ...(page ? { page } : {}), ...(chrome ? { chrome } : {}) }),
+        () => journalFile.write(done, { client, ...(page ? { page } : {}) }),
+      );
+    }
   }
 }
 
@@ -446,7 +488,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       sendJson(res, fail({ code: "bad_request", message: "body is not valid JSON" }), 400);
       return;
     }
-    sendJson(res, await serveArgv(body, { profile, headless, gpu, runCmd }));
+    sendJson(res, await serveArgv(body, { profile, headless, gpu, sound, runCmd }));
     return;
   }
 
@@ -557,6 +599,7 @@ const run: RunFile = {
   startedAt: new Date().toISOString(),
   ...(gpu !== undefined ? { gpu } : {}),
   ...(chromeArgs.length > 0 ? { chromeArgs } : {}),
+  ...(sound ? { sound } : {}),
 };
 await writeFile(runFile, JSON.stringify(run, null, 2));
 session.prewarm();
@@ -571,5 +614,6 @@ process.on("SIGTERM", () => {
 log(
   `bx daemon listening on 127.0.0.1:${port} profile=${profile} headless=${headless}` +
     (gpu !== undefined ? ` gpu=${gpu}` : "") +
+    (sound ? " sound=on" : "") +
     (chromeArgs.length > 0 ? ` chrome-args=${chromeArgs.join(" ")}` : ""),
 );

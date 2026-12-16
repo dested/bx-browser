@@ -1,5 +1,21 @@
 # Updates
 
+## 2026-12-16 — bx on Sal's Chrome: dead tabs, an honest button, a command log, the line to Sal Widgets
+Sal's recording: the button "says it's active, but it's not"; he wants every command, every window and a switch for
+each in one place ("sal widget but make it big"), and bx must be able to open tabs. Causes found in the live log:
+one tab that never answers (an alert left open on sso.entrykeyid.com, App Store Connect stuck loading) blocked
+Playwright's connect outright, or cost 5 s on every command, so `tab new` / `tab close` died at the 10 s deadline;
+and on a busy machine an execution-context event could overtake the frame tree's answer, after which every command
+on that page hung. The relay now shows Playwright only tabs that answer, and holds events behind the frame tree.
+The button says on / run / !, judged by the tab in front. `tab new` opens in the window bx is working in. Every
+finished command goes to ~/.bx/journal/<day>.jsonl. Extension 0.2.0 keeps a line to Sal Widgets' bx panel (every
+window, with a switch) and reloads itself after `bx chrome install`. Also `--sound` (Bakeoff's ask): headless
+without `--mute-audio`, checked on Windows Chrome's real command line. chrome suite 13 of 13, five clean runs
+under CPU load; Windows smoke 21 of 21. Board #1212, plans/2026-12-16-bx-widget.md.
+Touched: src/daemon/relay.ts, relayWire.ts, session.ts, daemon.ts, debug.ts, journalFile.ts, extension/, src/argv/,
+src/client.ts, src/cli.ts, src/chromeInstall.ts, src/constants.ts, src/protocol.ts, dotnet/bx/Program.cs,
+tests/chrome.test.ts, tests/relay.test.ts, tests/argv.test.ts, skill/SKILL.md, cliffnotes.md, decisions.md, verify.md
+
 ## 2026-12-04 — Evaluated tinybrowser (Rust CDP browser) as a bx backend: not adopting
 Playwright suite on both engines: fixture 11/11 each; 6x less RAM, but 2-12x slower on JS-heavy sites,
 rendering not Chrome-faithful, no screencast/WebGL/extensions. plans/2026-12-04-tinybrowser-eval.md.

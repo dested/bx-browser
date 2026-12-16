@@ -105,8 +105,15 @@ function renderBridge(c: ChromeBridgeStatus): string[] {
   if (c.extensions.length === 0) return [`extension not connected (relay on :${c.port}): click the bx button on a Chrome window`];
   const windows = c.extensions.reduce((sum, e) => sum + e.windows, 0);
   const versions = [...new Set(c.extensions.map((e) => `v${e.version}`))].join(", ");
+  const stuck = c.tabs.filter((t) => t.state === "stuck");
   return [
     `extension ${c.extensions.length} profile${c.extensions.length === 1 ? "" : "s"} (${versions}), ${windows} lent window${windows === 1 ? "" : "s"}`,
+    ...(stuck.length > 0
+      ? [
+          `stuck     ${stuck.length} lent tab${stuck.length === 1 ? "" : "s"} not answering (an alert left open, or a hung page); bx works without ${stuck.length === 1 ? "it" : "them"}`,
+          ...stuck.map((t) => `  ${t.title || "(untitled)"} — ${t.url}`),
+        ]
+      : []),
   ];
 }
 
@@ -123,6 +130,7 @@ export function renderStatus(s: StatusResult): string {
     `browser   ${s.browserRunning ? `${s.chrome ? "attached" : "running"}, up ${fmtDuration(s.uptimeMs)}` : s.chrome ? "not attached" : "not running"}`,
     ...(s.chrome ? renderBridge(s.chrome) : []),
     ...(s.gpu ? [`gpu       ${s.gpu.requested} → ${s.gpu.adapter === null ? "resolved at launch" : `${s.gpu.adapter} (${s.gpu.arg ?? ""})`}`] : []),
+    ...(s.sound ? ["sound     on"] : []),
     ...(s.chromeArgs ? [`chrome    ${s.chromeArgs.join(" ")}`] : []),
     `recording ${s.recording ?? "none"}`,
     ...(s.relaunches > 0 ? [`relaunched ${s.relaunches}× after the browser closed`] : []),

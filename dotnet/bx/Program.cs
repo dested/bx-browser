@@ -75,7 +75,7 @@ internal static partial class Program
                 i++;
                 continue;
             }
-            if (arg == "--headless" || arg == "--json") continue;
+            if (arg == "--headless" || arg == "--json" || arg == "--sound") continue;
             verb ??= arg;
         }
         if (verb is null || LocalVerbs.Contains(verb)) return null;

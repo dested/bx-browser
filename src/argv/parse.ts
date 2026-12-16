@@ -21,6 +21,8 @@ export interface Globals {
   gpu: string | undefined;
   // --chrome-arg switches (repeatable) for a daemon this command starts.
   chromeArgs: string[];
+  // --sound: a daemon this command starts launches Chrome unmuted (headless mutes it otherwise).
+  sound: boolean;
   json: boolean;
   // Per-command daemon deadline (--deadline <ms>); undefined = client default.
   deadlineMs: number | undefined;
@@ -55,6 +57,7 @@ export function extractGlobals(argv: string[]): { globals: Globals; rest: string
   let headless: boolean | undefined;
   let gpu: string | undefined;
   const chromeArgs: string[] = [];
+  let sound = false;
   let json = false;
   let deadlineMs: number | undefined;
 
@@ -78,6 +81,10 @@ export function extractGlobals(argv: string[]): { globals: Globals; rest: string
     }
     if (arg === "--headless") {
       headless = true;
+      continue;
+    }
+    if (arg === "--sound") {
+      sound = true;
       continue;
     }
     if (arg === "--json") {
@@ -116,12 +123,12 @@ export function extractGlobals(argv: string[]): { globals: Globals; rest: string
   if (chrome) {
     // --chrome drives Sal's own Chrome: there is no bx profile, mode or launch switch to pick.
     if (named && profile !== CHROME_PROFILE) throw new CliError(2, "--chrome drives your own Chrome; drop --profile");
-    if (headless === true || gpu !== undefined || chromeArgs.length > 0) {
-      throw new CliError(2, "--chrome attaches to your own Chrome; --headless, --gpu and --chrome-arg don't apply");
+    if (headless === true || gpu !== undefined || chromeArgs.length > 0 || sound) {
+      throw new CliError(2, "--chrome attaches to your own Chrome; --headless, --gpu, --chrome-arg and --sound don't apply");
     }
     profile = CHROME_PROFILE;
   }
-  return { globals: { profile, headless, gpu, chromeArgs, json, deadlineMs, batch: false }, rest };
+  return { globals: { profile, headless, gpu, chromeArgs, sound, json, deadlineMs, batch: false }, rest };
 }
 
 /** Removes `name` from args; true when it was there. */
@@ -180,8 +187,8 @@ export function deadlineFor(c: Cmd, explicit?: number): number {
  * is up, silently.
  */
 export function modeNoteText(
-  run: { profile: string; headless: boolean; gpu?: string | undefined },
-  opts: { headless: boolean; explicit?: boolean; gpu?: string | undefined },
+  run: { profile: string; headless: boolean; gpu?: string | undefined; sound?: boolean | undefined },
+  opts: { headless: boolean; explicit?: boolean; gpu?: string | undefined; sound?: boolean | undefined },
 ): string | null {
   const stop = `\`bx --profile ${run.profile} stop\` first`;
   let note = "";
@@ -191,6 +198,10 @@ export function modeNoteText(
   if (opts.gpu !== undefined && opts.gpu !== run.gpu) {
     const current = run.gpu === undefined ? "with no --gpu" : `with --gpu ${run.gpu}`;
     note += `note: the running daemon for "${run.profile}" started ${current} — ${stop} to change GPU\n`;
+  }
+  // A headed Chrome plays sound anyway.
+  if (opts.sound === true && run.sound !== true && run.headless) {
+    note += `note: the running daemon for "${run.profile}" started without --sound, so its Chrome is muted — ${stop} to change it\n`;
   }
   return note === "" ? null : note;
 }

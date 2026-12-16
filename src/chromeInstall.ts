@@ -7,7 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { BX_DIR_NAME } from "./constants.ts";
+import { BX_DIR_NAME, EXTENSION_DIR } from "./constants.ts";
 import { EXTENSION_ID } from "./daemon/relayWire.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -20,7 +20,7 @@ export interface ExtensionBuild {
 }
 
 export function extensionDir(): string {
-  return path.join(os.homedir(), BX_DIR_NAME, "extension");
+  return process.env["BX_EXTENSION_DIR"] ?? path.join(os.homedir(), BX_DIR_NAME, EXTENSION_DIR);
 }
 
 /** The version in the repo's manifest: what `bx chrome install` would install. */
@@ -57,7 +57,7 @@ export function formatInstall(build: ExtensionBuild): string {
     "first time, in each Chrome profile bx may use:",
     "  1. open chrome://extensions and turn on Developer mode",
     `  2. Load unpacked → ${build.dir}`,
-    "then click the bx button on a window to lend it; `bx --chrome <command>` drives it",
-    "already installed: click reload on bx in chrome://extensions",
+    "then click the bx button on a window to turn it on; `bx --chrome <command>` drives it",
+    "already installed: from 0.2.0 on it updates itself the next time bx --chrome connects; before that, click reload on bx in chrome://extensions",
   ].join("\n");
 }

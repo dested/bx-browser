@@ -11,7 +11,8 @@
   Always after touching daemon/actionLog.ts, record.ts or flows/.
 - **[medium] Smoke suite:** `bun test tests/smoke.test.ts` — 21 tests, ~11s,
   boots a headless daemon on profile "bxtest", drives the fixture app.
-  Run after touching daemon/, cli, client, or flows.
+  Run after touching daemon/, cli, client, or flows. Needs an installed Chrome, which WSL doesn't have: run it
+  (and tests/resolve.test.ts) from Windows, `powershell.exe -NoProfile -c "cd W:\code\bx; bun test tests/smoke.test.ts"`.
 - **[medium] Bench:** `bun run bench` — writes bench-results.json; compare
   cold start (~0.7s) and els economics against the committed baseline.
 - **[heavy — ask first] Agent bench:** `bun run bench -- --agent` (or
@@ -30,8 +31,9 @@
   --ring 30`, act, `bx record save --last 5`, `bx record stop`. Live suite:
   `BX_RECORD_LIVE=<p> bun test tests/record.test.ts`. Needs Playwright's
   ffmpeg (auto-installed on first use).
-- **[medium] bx --chrome:** `bun test tests/chrome.test.ts` — 6 tests, ~6 s. Loads the extension into
-  Playwright's Chromium, lends its window, drives it through a real `chrome` daemon on relay port 7391.
+- **[cheap] Relay alone:** `bun test tests/relay.test.ts`, no browser. After touching daemon/relay.ts.
+- **[medium] bx --chrome:** `bun test tests/chrome.test.ts` — 13 tests, ~25 s, in WSL. Loads the extension into
+  Playwright's Chromium, lends its window, drives it through a real `chrome` daemon on relay port 7381.
   Needs `~/.cache/ms-playwright/chromium-*` (full Chromium); skips without it. Run after touching
   daemon/relay.ts, relayWire.ts or extension/. `BX_RELAY_LOG=1` traces every relayed command into
   ~/.bx/logs/chrome.log. Live on Windows: `bx chrome install`, load ~/.bx/extension unpacked, click bx on a

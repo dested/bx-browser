@@ -129,30 +129,38 @@ command starts the daemon, so `bx --profile <p> stop` first; `bx status` shows
 the adapter. `BX_GPU` sets a default; `--chrome-arg <switch>` (repeatable) or
 `BX_CHROME_ARGS` passes any other Chrome switch.
 
+**Sound:** headless Chrome is muted, tab capture included. `--sound` on the
+command that starts the daemon leaves it unmuted.
+
 ## The user's own Chrome: `bx --chrome`
 
 Only when the user asks for their own Chrome in this conversation: never on
 your own, and never because a window happens to be lent. Then use `--chrome`
 in place of `--profile`. It drives only the windows the user lent bx: they click the green
 **bx** button in Chrome's toolbar on a window, and click it again to take it
-back. Every verb works the same (`bx --chrome els`, `open`, `click`, `snap`,
+back (or use that window's switch in Sal Widgets' bx panel). You can't lend
+yourself a window, so never try. Every verb works the same (`bx --chrome els`, `open`, `click`, `snap`,
 `tab new`, `record`, `agent`).
 
 - `no_chrome` (exit 3) means nothing is lent, or the extension isn't installed
   or is out of date. Ask the user to click bx on the window you may use, and
   wait. Never work around it with a profile.
-- The tab the user is looking at is the active tab. `tab new` opens a
-  background tab in the newest lent window. `tab close` closes tabs bx opened;
+- The tab the user is looking at is the active tab. `tab new <url>` opens a
+  background tab in the window you're working in. Several lent windows can be
+  several accounts: `bx --chrome tab <n>` on a tab of the right one first. `tab close` closes tabs bx opened;
   on the user's own tabs it only lets go, and the tab stays open.
 - `bx --chrome stop` lets go of every window; it never closes Chrome or a
   tab. Chrome shows "bx started debugging this browser" while bx is attached.
 - A JS dialog (alert, confirm, "Leave site?") on the user's own tab is left
   for them, so a command that trips one runs into its deadline: tell the user.
-- `--profile`, `--headless`, `--gpu` and `--chrome-arg` don't apply.
+- A tab that doesn't answer (an alert left open, a hung page) is left out and
+  holds nothing up; `bx --chrome status` lists it under `stuck`, and it comes
+  back by itself. If it's the one you need, tell the user what to close.
+- `--profile`, `--headless`, `--gpu`, `--sound` and `--chrome-arg` don't apply.
 - One-time setup: `bx chrome install`, then in each Chrome profile the user
   opens chrome://extensions, turns on Developer mode and loads
-  `~/.bx/extension` unpacked. After a bx update: `bx chrome install` again and
-  click reload on bx there.
+  `~/.bx/extension` unpacked. After a bx update: `bx chrome install` again; the
+  extension reloads itself the next time bx connects.
 
 On Windows, `bx` may be `bx.exe`, a native front door that answers in ~25 ms
 and prints exactly what the Bun CLI would; commands it can't serve (stdin,

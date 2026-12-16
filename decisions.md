@@ -2,6 +2,19 @@
 
 Newest first. Append-only; supersede, never delete.
 
+## 2026-12-16 — The bx panel lives in Sal Widgets; every command goes to disk; bx can't lend itself a window
+
+**Why:** Sal didn't trust the toolbar button ("it's told me that it's working. It hasn't") and wanted every
+command, every window and a switch for each in one place; asked where, he said "sal widget but make it big". The
+extension talks to the panel directly (ws :7312), because no daemon runs most of the time and the switches have to
+work then. The log is a JSON line per command in ~/.bx/journal, since a full log has to outlive the daemon that
+ran it: this replaces the 2026-10-08 choice not to log commands to disk. Typed values and URL queries are left out.
+Lending stays a click of Sal's (button or panel switch): the daemon and the CLI can't do it, so no session can.
+The button judges the tab in front of him (on, run, !) instead of the socket.
+**Rejected:** a tray app of its own (Sal's pick was the widget); the panel reading windows from the chrome daemon
+(it would need one running all day, with its debugger on 77 tabs, and any session could flip a switch with the
+daemon's token); a `bx log` verb (nobody asked; the files are plain JSON lines).
+
 ## 2026-11-27 — `bx --chrome`: a bx extension relays the windows Sal lends; Playwright stays in the daemon
 
 **Why:** Sal wants bx on his real, signed-in Chrome, on windows he picks. A bx extension does that by

@@ -45,6 +45,8 @@ export const ExtMsgSchema = z.discriminatedUnion("type", [
     /** manifest version, for `bx --chrome status`. */
     version: z.string(),
     userAgent: z.string(),
+    /** This Chrome profile's own id (0.2.0 on), for the command log and Sal Widgets. */
+    browserId: z.string().optional(),
   }),
   /** Every lent window, sent on connect and after each lend or take-back. */
   z.object({ type: z.literal("windows"), windows: z.array(LentWindowSchema) }),
@@ -86,6 +88,16 @@ export type ExtMsg = z.infer<typeof ExtMsgSchema>;
 // Daemon → extension
 // ---------------------------------------------------------------------------
 
+/** How a command went, for the button and Sal Widgets. `by` is the sender's project folder. */
+export const CommandOutcomeSchema = z.object({
+  summary: z.string(),
+  ok: z.boolean(),
+  error: z.string(),
+  at: z.number(),
+  by: z.string(),
+});
+export type CommandOutcome = z.infer<typeof CommandOutcomeSchema>;
+
 export const DaemonMsgSchema = z.discriminatedUnion("type", [
   /** After hello: attach to every tab in the lent windows. */
   z.object({ type: z.literal("welcome"), protocol: z.number() }),
@@ -100,13 +112,29 @@ export const DaemonMsgSchema = z.discriminatedUnion("type", [
     method: z.string(),
     params: z.unknown().optional(),
   }),
-  /** Open a background tab in the newest lent window, attach, then answer {tabId, targetId}. */
-  z.object({ type: z.literal("createTab"), id: z.number(), url: z.string() }),
+  /**
+   * Open a background tab in this lent window (none given, or not lent any more: the newest lent one),
+   * attach, then answer {tabId, targetId}.
+   */
+  z.object({ type: z.literal("createTab"), id: z.number(), url: z.string(), windowId: z.number().optional() }),
   /**
    * Close a tab bx opened; a tab Sal had (or any tab, with letGo) is let go of
    * instead and stays open. Answer: {closed}.
    */
   z.object({ type: z.literal("closeTab"), id: z.number(), tabId: z.number(), letGo: z.boolean().optional() }),
+  // No answer wanted. Extensions before 0.2.0 ignore these, so they don't bump the protocol.
+  /** `bx chrome install` left this version on disk: reload to run it, lent windows kept. */
+  z.object({ type: z.literal("reload"), version: z.string() }),
+  /** Lent tabs that answer bx, and those that don't. Tabs still being asked are in neither. */
+  z.object({ type: z.literal("tabs"), ready: z.array(z.number()), stuck: z.array(z.number()) }),
+  /** Command `id` started in this tab, or ended there with `last`. */
+  z.object({
+    type: z.literal("activity"),
+    tabId: z.number(),
+    id: z.number(),
+    running: z.boolean(),
+    last: CommandOutcomeSchema.optional(),
+  }),
 ]);
 export type DaemonMsg = z.infer<typeof DaemonMsgSchema>;
 

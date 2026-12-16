@@ -19,6 +19,7 @@ export interface RunFile {
   startedAt: string; // ISO
   gpu?: string; // --gpu the daemon was started with (resolved per launch)
   chromeArgs?: string[]; // extra Chrome switches it was started with
+  sound?: boolean; // started with --sound: Chrome isn't muted
 }
 
 // ---------------------------------------------------------------------------
@@ -45,6 +46,8 @@ export {
   CLIENT_HEADER,
   DEADLINE_HEADER,
   DEFAULT_DEADLINE_MS,
+  EXTENSION_DIR,
+  JOURNAL_DIR,
   LOGS_DIR,
   PROFILES_DIR,
   RUN_DIR,
@@ -511,8 +514,11 @@ export interface ChromeBridgeStatus {
   port: number;
   playwright: boolean;
   extensions: Array<{ version: string; protocol: number; userAgent: string; windows: number; connectedAt: string }>;
-  tabs: Array<{ tabId: number; windowId: number; url: string; title: string; byBx: boolean }>;
+  // state: "asking" bx hasn't heard from it yet · "ready" bx drives it · "stuck" it doesn't answer (an alert
+  // is open, or the page hangs), so it isn't in `pages` and holds nothing else up.
+  tabs: Array<{ tabId: number; windowId: number; url: string; title: string; byBx: boolean; state: ChromeTabState }>;
 }
+export type ChromeTabState = "asking" | "ready" | "stuck";
 export interface StatusResult {
   profile: string;
   headless: boolean;
@@ -520,6 +526,7 @@ export interface StatusResult {
   // are null until the first launch resolves it.
   gpu?: { requested: string; adapter: string | null; arg: string | null };
   chromeArgs?: string[]; // --chrome-arg / BX_CHROME_ARGS, when any
+  sound?: boolean; // --sound: Chrome isn't muted
   // bx --chrome only: the extensions, lent windows and driven tabs the relay sees.
   chrome?: ChromeBridgeStatus;
 

@@ -17,7 +17,7 @@ import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
-import type { ChromeBridgeStatus } from "../protocol.ts";
+import type { ChromeBridgeStatus, ChromeTabState } from "../protocol.ts";
 import {
   BRIDGE_PROTOCOL,
   CloseTabResultSchema,
@@ -50,6 +50,8 @@ export interface RelayHello {
 interface Pending {
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
+  /** The tab asked, for a request that goes to one. */
+  tabId: number | undefined;
   /** For the slow-request log: what was asked of which tab, and when. */
   what: string;
   sentAt: number;
@@ -60,11 +62,21 @@ interface Pending {
 const ALL_READY_GRACE_MS = 3000;
 /** A tab that hasn't answered for this long gets one log line (it holds up Playwright's connect). */
 const SLOW_MS = 10_000;
+/**
+ * A tab gets this long to answer a trivial question. Playwright's connect waits for every page it is shown,
+ * and one that never answers (an alert left open, a hung page) would hold up every command, so a tab is
+ * shown to it only after it has answered.
+ */
+const STUCK_MS = 1500;
+/** A driven tab that sits on a request this long is asked again: it may have got stuck since. */
+const RECHECK_MS = 3000;
 
 interface ExtConn {
   id: number;
   ws: WebSocket;
   hello: RelayHello | null;
+  /** The Chrome profile's own id (extension 0.2.0 on), for the command log. */
+  browserId: string | undefined;
   windows: LentWindow[];
   /** Every lent tab attached since the last welcome/reattach. */
   ready: boolean;
@@ -73,6 +85,8 @@ interface ExtConn {
   nextId: number;
   pending: Map<number, Pending>;
   connectedAt: number;
+  /** The last `tabs` message, so an unchanged one isn't sent again. */
+  toldTabs: string;
 }
 
 interface RelayTab {
@@ -85,6 +99,15 @@ interface RelayTab {
   byBx: boolean;
   /** Told to Playwright (Target.attachedToTarget). */
   announced: boolean;
+  /** When the question now out was asked; null once it has answered. */
+  askedAt: number | null;
+}
+
+/** Where a lent tab is in Sal's Chrome: what the command log and the panel show. */
+export interface ChromeTabRef {
+  browser?: string;
+  windowId: number;
+  tabId: number;
 }
 
 /** A Playwright → browser CDP message. */
@@ -110,6 +133,7 @@ export class Relay {
   readonly port: number;
   private readonly token = randomBytes(16).toString("hex");
   private readonly log: (line: string) => void;
+  private readonly installedVersion: () => string | null;
   private server: Server | null = null;
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 * 1024 });
   private readonly conns = new Set<ExtConn>();
@@ -131,10 +155,22 @@ export class Relay {
   private readonly waiters = new Set<() => void>();
   private closing = false;
   private slowTimer: ReturnType<typeof setInterval> | null = null;
+  /**
+   * Sessions whose Page.getFrameTree is unanswered, with the events held meanwhile. Playwright starts
+   * listening for a page's contexts once that answer is in; Chrome gives an extension answers and events on
+   * separate paths, so an event can overtake it, and every later command on that page would hang.
+   */
+  private readonly held = new Map<string, { asks: number; events: Array<Record<string, unknown>> }>();
+  /** Where the next tab bx opens goes: the window of the tab it is working on. */
+  private openBeside: RelayTab | undefined;
+  /** When Playwright was last told about a tab: it opens the page a moment later. */
+  private announcedAt = 0;
   /** BX_RELAY_LOG=1: every Playwright command and how long the tab took to answer. */
   private readonly trace = process.env["BX_RELAY_LOG"] === "1";
 
-  constructor(opts: { port: number; log: (line: string) => void }) {
+  /** installedVersion: the extension `bx chrome install` left on disk; a connected older one is told to reload. */
+  constructor(opts: { port: number; log: (line: string) => void; installedVersion: () => string | null }) {
+    this.installedVersion = opts.installedVersion;
     this.port = opts.port;
     this.log = opts.log;
   }
@@ -194,7 +230,8 @@ export class Relay {
       const lending = [...this.conns].filter((c) => c.hello && c.hello.protocol === BRIDGE_PROTOCOL && c.windows.length > 0);
       const ready = lending.filter((c) => c.ready).length;
       const elapsed = Date.now() - started;
-      if (lending.length > 0 && ready === lending.length) return;
+      const asking = [...this.tabs.values()].filter((t) => lending.includes(t.conn) && this.stateOf(t) === "asking");
+      if (lending.length > 0 && ready === lending.length && asking.length === 0) return;
       if (ready > 0 && elapsed >= ALL_READY_GRACE_MS) return;
       const outdated = [...this.conns].find((c) => c.hello && c.hello.protocol !== BRIDGE_PROTOCOL);
       if (outdated?.hello && ready === 0) {
@@ -214,23 +251,40 @@ export class Relay {
             : "no Chrome window is lent to bx: click the bx button in Chrome's toolbar on the window bx may drive (not installed yet? bx chrome install)",
         );
       }
+      // A tab that stops being "asking" by running out of time wakes nobody: look again then.
+      const nextStuck = Math.min(...asking.map((t) => (t.askedAt ?? 0) + STUCK_MS - Date.now()));
       await new Promise<void>((resolve) => {
         const wake = (): void => {
           clearTimeout(timer);
           this.waiters.delete(wake);
           resolve();
         };
-        const timer = setTimeout(wake, left);
+        const timer = setTimeout(wake, Math.max(1, Math.min(left, nextStuck)));
         this.waiters.add(wake);
       });
     }
   }
 
-  /** Tabs Playwright has been told about (its pages, internal ones included). */
-  announcedTabs(): number {
-    let n = 0;
-    for (const tab of this.tabs.values()) if (tab.announced) n++;
-    return n;
+  /** Tabs Playwright has been told about (its pages, internal ones included), and when it heard of the last one. */
+  announced(): { tabs: number; lastAt: number } {
+    let tabs = 0;
+    for (const tab of this.tabs.values()) if (tab.announced) tabs++;
+    return { tabs, lastAt: this.announcedAt };
+  }
+
+  /** The Chrome tab with this CDP target id. */
+  tabRef(targetId: string): ChromeTabRef | undefined {
+    const tab = this.byTarget(targetId);
+    if (!tab) return undefined;
+    const ref: ChromeTabRef = { windowId: tab.windowId, tabId: tab.tabId };
+    if (tab.conn.browserId !== undefined) ref.browser = tab.conn.browserId;
+    return ref;
+  }
+
+  /** Tells the extension what bx is doing in one of its windows (the button and Sal Widgets show it). */
+  activity(targetId: string, msg: Omit<Extract<DaemonMsg, { type: "activity" }>, "type" | "tabId">): void {
+    const tab = this.byTarget(targetId);
+    if (tab) this.sendExt(tab.conn, { type: "activity", tabId: tab.tabId, ...msg });
   }
 
   status(): RelayStatus {
@@ -252,6 +306,7 @@ export class Relay {
         url: t.targetInfo.url,
         title: t.targetInfo.title,
         byBx: t.byBx,
+        state: this.stateOf(t),
       })),
     };
   }
@@ -296,12 +351,14 @@ export class Relay {
       id: this.nextConnId++,
       ws,
       hello: null,
+      browserId: undefined,
       windows: [],
       ready: false,
       askedAt: 0,
       nextId: 1,
       pending: new Map(),
       connectedAt: Date.now(),
+      toldTabs: "",
     };
     this.conns.add(conn);
     ws.on("message", (data) => this.onExtMessage(conn, data));
@@ -333,8 +390,11 @@ export class Relay {
     switch (msg.type) {
       case "hello": {
         conn.hello = { protocol: msg.protocol, version: msg.version, userAgent: msg.userAgent };
+        conn.browserId = msg.browserId;
         this.log(`extension ${conn.id} connected: v${msg.version}, protocol ${msg.protocol}`);
         conn.askedAt = Date.now();
+        const installed = this.installedVersion();
+        if (installed !== null && installed !== msg.version) this.sendExt(conn, { type: "reload", version: installed });
         this.sendExt(conn, { type: "welcome", protocol: BRIDGE_PROTOCOL });
         this.wake();
         return;
@@ -367,9 +427,10 @@ export class Relay {
           openerTabId: msg.openerTabId,
           byBx: msg.byBx,
           announced: false,
+          askedAt: null,
         };
         this.tabs.set(sessionId, tab);
-        if (this.autoAttach) this.announce(tab);
+        this.ask(tab);
         return;
       }
       case "detached": {
@@ -391,7 +452,11 @@ export class Relay {
             tab.targetInfo.url = frame["url"];
           }
         }
-        this.sendPw({ method: msg.method, params, sessionId: msg.sessionId ?? tab.sessionId });
+        const sessionId = msg.sessionId ?? tab.sessionId;
+        const event = { method: msg.method, params, sessionId };
+        const held = this.held.get(sessionId);
+        if (held) held.events.push(event);
+        else this.sendPw(event);
         if (msg.sessionId === undefined) {
           for (const [alias, entry] of this.aliases) if (entry.tab === tab) this.sendPw({ method: msg.method, params, sessionId: alias });
         }
@@ -412,6 +477,67 @@ export class Relay {
     if (conn.ws.readyState === WebSocket.OPEN) conn.ws.send(JSON.stringify(msg));
   }
 
+  // -------------------------------------------------------------------------
+  // Which tabs answer
+  // -------------------------------------------------------------------------
+
+  private stateOf(tab: RelayTab): ChromeTabState {
+    if (tab.askedAt === null) return "ready";
+    return Date.now() - tab.askedAt < STUCK_MS ? "asking" : "stuck";
+  }
+
+  /** One trivial question. Any answer, an error included, means the tab is alive; a stuck one answers when it recovers. */
+  private ask(tab: RelayTab): void {
+    if (tab.askedAt !== null) return;
+    tab.askedAt = Date.now();
+    const answered = (): void => {
+      if (this.tabs.get(tab.sessionId) !== tab) return;
+      const took = Date.now() - (tab.askedAt ?? Date.now());
+      tab.askedAt = null;
+      if (took >= STUCK_MS) this.log(`${this.describeTab(tab.conn, tab.tabId)} answers again after ${Math.round(took / 1000)} s`);
+      this.settle(tab.conn);
+    };
+    this.request(tab.conn, (id) => ({
+      type: "cdp",
+      id,
+      tabId: tab.tabId,
+      method: "Runtime.evaluate",
+      params: { expression: "1" },
+    })).then(answered, answered);
+    setTimeout(() => {
+      if (this.tabs.get(tab.sessionId) !== tab || this.stateOf(tab) !== "stuck") return;
+      this.log(`${this.describeTab(tab.conn, tab.tabId)} isn't answering: left out until it does`);
+      this.settle(tab.conn);
+    }, STUCK_MS + 5).unref();
+  }
+
+  /**
+   * After a tab answered, gave up or left: show Playwright the ones that answer, in the order the extension
+   * attached them (the tab in front of Sal last, so it stays the newest page), and tell the extension.
+   */
+  private settle(conn: ExtConn): void {
+    if (this.autoAttach) {
+      for (const tab of this.tabs.values()) {
+        if (tab.conn !== conn) continue;
+        const state = this.stateOf(tab);
+        if (state === "asking") break;
+        if (state === "ready") this.announce(tab);
+      }
+    }
+    const mine = [...this.tabs.values()].filter((t) => t.conn === conn);
+    const msg: DaemonMsg = {
+      type: "tabs",
+      ready: mine.filter((t) => this.stateOf(t) === "ready").map((t) => t.tabId),
+      stuck: mine.filter((t) => this.stateOf(t) === "stuck").map((t) => t.tabId),
+    };
+    const said = JSON.stringify(msg);
+    if (said !== conn.toldTabs) {
+      conn.toldTabs = said;
+      this.sendExt(conn, msg);
+    }
+    this.wake();
+  }
+
   private request(conn: ExtConn, build: (id: number) => DaemonMsg): Promise<unknown> {
     const id = conn.nextId++;
     return new Promise<unknown>((resolve, reject) => {
@@ -421,7 +547,8 @@ export class Relay {
       }
       const msg = build(id);
       const what = msg.type === "cdp" ? `${msg.method} on ${this.describeTab(conn, msg.tabId)}` : msg.type;
-      conn.pending.set(id, { resolve, reject, what, sentAt: Date.now(), warned: false });
+      const tabId = msg.type === "cdp" ? msg.tabId : undefined;
+      conn.pending.set(id, { resolve, reject, tabId, what, sentAt: Date.now(), warned: false });
       conn.ws.send(JSON.stringify(msg));
     });
   }
@@ -437,11 +564,15 @@ export class Relay {
     return `tab ${tabId}${host ? ` (${host})` : ""}`;
   }
 
-  /** One line per request a tab sat on past SLOW_MS: names the tab that holds a connect up. */
+  /** Asks a tab that sits on a request whether it's still there; one log line per request past SLOW_MS. */
   private watchSlow(): void {
     const now = Date.now();
     for (const conn of this.conns) {
       for (const pending of conn.pending.values()) {
+        if (pending.tabId !== undefined && now - pending.sentAt >= RECHECK_MS) {
+          const tab = this.tabs.get(`bx-${conn.id}-${pending.tabId}`);
+          if (tab) this.ask(tab);
+        }
         if (pending.warned || now - pending.sentAt < SLOW_MS) continue;
         pending.warned = true;
         this.log(`slow: extension ${conn.id} hasn't answered ${pending.what} for ${Math.round((now - pending.sentAt) / 1000)} s`);
@@ -452,6 +583,7 @@ export class Relay {
   private announce(tab: RelayTab): void {
     if (tab.announced || !this.pw) return;
     tab.announced = true;
+    this.announcedAt = Date.now();
     this.sendPw({
       method: "Target.attachedToTarget",
       params: { sessionId: tab.sessionId, targetInfo: tab.targetInfo, waitingForDebugger: false },
@@ -461,6 +593,8 @@ export class Relay {
   private dropTab(tab: RelayTab): void {
     if (this.tabs.get(tab.sessionId) !== tab) return;
     this.tabs.delete(tab.sessionId);
+    // It may have been the one the others were waiting behind.
+    if (this.conns.has(tab.conn)) queueMicrotask(() => this.settle(tab.conn));
     for (const [child, owner] of [...this.children]) if (owner === tab) this.children.delete(child);
     for (const [alias, entry] of [...this.aliases]) {
       if (entry.tab !== tab) continue;
@@ -500,6 +634,7 @@ export class Relay {
       this.autoAttach = false;
       this.browserSessions.clear();
       this.aliases.clear();
+      this.held.clear();
       // The next connection gets fresh debugger sessions: no stale init scripts or bindings.
       for (const tab of this.tabs.values()) tab.announced = false;
       if (this.closing) return;
@@ -532,6 +667,12 @@ export class Relay {
       from.send(JSON.stringify({ id: msg.id, ...(msg.sessionId === undefined ? {} : { sessionId: msg.sessionId }), ...body }));
     };
     const started = Date.now();
+    const holds = msg.method === "Page.getFrameTree" ? msg.sessionId : undefined;
+    if (holds !== undefined) {
+      const held = this.held.get(holds) ?? { asks: 0, events: [] };
+      held.asks++;
+      this.held.set(holds, held);
+    }
     if (this.trace) this.log(`→ ${msg.id} ${msg.sessionId ?? "browser"} ${msg.method}`);
     try {
       const browserLevel = msg.sessionId === undefined || this.browserSessions.has(msg.sessionId);
@@ -543,6 +684,15 @@ export class Relay {
       reply({ error: { code: -32000, message } });
       if (this.trace) this.log(`← ${msg.id} ${msg.method} error ${Date.now() - started}ms: ${message}`);
     }
+    if (holds !== undefined) this.letGoOf(holds);
+  }
+
+  /** The frame tree is answered: send what was held behind it. */
+  private letGoOf(sessionId: string): void {
+    const held = this.held.get(sessionId);
+    if (!held || --held.asks > 0) return;
+    this.held.delete(sessionId);
+    for (const event of held.events) this.sendPw(event);
   }
 
   /** Commands on a tab's own session or one of its children. */
@@ -552,6 +702,8 @@ export class Relay {
       // Page.close skips the closeTab policy; route it through it.
       if (msg.method === "Page.close" || msg.method === "Target.closeTarget") return this.closeTab(tab);
       if (msg.method === "Browser.close") return {};
+      // chrome.debugger may refuse it on a tab's session, and the answer is known here.
+      if (msg.method === "Target.getTargetInfo") return { targetInfo: tab.targetInfo };
       return this.request(tab.conn, (id) => ({ type: "cdp", id, tabId: tab.tabId, method: msg.method, params: msg.params }));
     }
     const owner = this.children.get(sessionId);
@@ -579,8 +731,8 @@ export class Relay {
       }
       case "Target.setAutoAttach": {
         this.autoAttach = true;
-        // Chrome reports the existing targets before it answers; do the same.
-        for (const tab of this.tabs.values()) this.announce(tab);
+        // Chrome reports the existing targets before it answers; do the same, for the ones that answer.
+        for (const tab of this.tabs.values()) if (this.stateOf(tab) === "ready") this.announce(tab);
         return {};
       }
       case "Target.getTargetInfo": {
@@ -672,17 +824,32 @@ export class Relay {
     return undefined;
   }
 
-  /** A background tab in the newest lent window, across every connected profile. */
+  /** The tab the next createTarget goes beside (targetId null: the newest lent window). */
+  nextTabBeside(targetId: string | null): void {
+    this.openBeside = targetId === null ? undefined : this.byTarget(targetId);
+  }
+
+  /** A background tab beside the one bx is working on, else in the newest lent window of any profile. */
   private async createTarget(url: string): Promise<{ targetId: string }> {
+    const beside = this.openBeside;
+    this.openBeside = undefined;
+    // Still lent, and not a popup's window (the extension leaves those out of `windows`).
+    if (beside && beside.conn.windows.some((w) => w.windowId === beside.windowId)) {
+      return this.createIn(beside.conn, url, beside.windowId);
+    }
     let best: { conn: ExtConn; lentAt: number } | undefined;
     for (const conn of this.conns) {
       for (const w of conn.windows) if (!best || w.lentAt > best.lentAt) best = { conn, lentAt: w.lentAt };
     }
     if (!best) throw new RelayError("no_chrome", "no Chrome window is lent to bx: click the bx button on the window bx may drive");
-    const conn = best.conn;
-    const raw = await this.request(conn, (id) => ({ type: "createTab", id, url }));
+    return this.createIn(best.conn, url);
+  }
+
+  private async createIn(conn: ExtConn, url: string, windowId?: number): Promise<{ targetId: string }> {
+    const raw = await this.request(conn, (id) => ({ type: "createTab", id, url, ...(windowId === undefined ? {} : { windowId }) }));
     const created = CreateTabResultSchema.parse(raw);
-    // The extension sends "attached" before this answer, so the tab is known (and announced) by now.
+    // The extension sends "attached" before this answer, so the tab is known by now. Playwright looks its page
+    // up the moment this returns, so it's told now, without waiting for the tab's answer.
     const tab = this.tabs.get(`bx-${conn.id}-${created.tabId}`);
     if (tab) this.announce(tab);
     return { targetId: created.targetId };

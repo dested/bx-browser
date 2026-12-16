@@ -153,6 +153,8 @@ Flags
   --chrome-arg <switch>            extra Chrome switch when starting the daemon,
                                    repeatable (--chrome-arg --use-angle=d3d11);
                                    BX_CHROME_ARGS adds space-separated ones
+  --sound                          when starting the daemon, don't mute Chrome
+                                   (--headless mutes it, tab capture included)
   --timeout <ms>                   override the 5000ms default on click, fill,
                                    select, wait and expect
   --deadline <ms>                  give up on a command after this long (default

@@ -137,9 +137,10 @@ export class Journal {
     return id;
   }
 
-  end(id: number, error: BxError | null): void {
+  /** Returns the finished entry, for the log on disk (journalFile.ts). */
+  end(id: number, error: BxError | null): DebugCmdDone | null {
     const entry = this.live.get(id);
-    if (!entry) return;
+    if (!entry) return null;
     this.live.delete(id);
     const ms = Date.now() - entry.startedAt;
     const done: DebugCmdDone = { ...entry, ms, ok: error === null };
@@ -153,6 +154,7 @@ export class Journal {
     stats.ms += ms;
     if (error) stats.errors++;
     this.byCmd.set(entry.cmd, stats);
+    return done;
   }
 
   get inFlightCount(): number {

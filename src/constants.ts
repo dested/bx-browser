@@ -8,6 +8,8 @@ export const RUN_DIR = "run"; // ~/.bx/run/<profile>.json
 export const PROFILES_DIR = "profiles"; // ~/.bx/profiles/<name> (chrome user-data-dir)
 export const SNAPS_DIR = "snaps"; // ~/.bx/snaps/<ts>.png
 export const LOGS_DIR = "logs"; // ~/.bx/logs/<profile>.log (daemon stdout/stderr)
+export const EXTENSION_DIR = "extension"; // ~/.bx/extension (unpacked; `bx chrome install` builds it)
+export const JOURNAL_DIR = "journal"; // ~/.bx/journal/<YYYY-MM-DD>.jsonl (every command, every daemon)
 
 // Who sent a /cmd: see ClientTag in protocol.ts.
 export const CLIENT_HEADER = "x-bx-client";

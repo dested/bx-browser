@@ -351,7 +351,7 @@ async function main(argv: string[]): Promise<number> {
 async function runOne(g: Globals, command: string, args: string[]): Promise<number> {
   startedAt = performance.now();
   setClientVia(command);
-  setLaunchPrefs({ gpu: g.gpu, chromeArgs: g.chromeArgs });
+  setLaunchPrefs({ gpu: g.gpu, chromeArgs: g.chromeArgs, sound: g.sound });
   let code: number;
   try {
     code = await dispatch(g, command, args);
