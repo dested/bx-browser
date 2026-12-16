@@ -725,9 +725,10 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/** The site, for a page that has one: chrome://newtab doesn't. */
 function hostOf(url: string | undefined): string {
   try {
-    return url ? new URL(url).hostname : "";
+    return url && /^https?:/.test(url) ? new URL(url).hostname : "";
   } catch {
     return "";
   }
