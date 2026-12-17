@@ -2,6 +2,14 @@
 
 Newest first. Append-only; supersede, never delete.
 
+## 2026-12-16 — `upload` passes paths to Chrome, falls back to the page's only file input, and isn't an agent tool
+
+**Why:** The files are 200 MB videos, so Chrome opens them itself (DOM.setFileInputFiles) in every mode. Real upload
+dialogs hide their input and tie no visible text to it, so when nothing matches and there is exactly one, that is
+the one meant; the result says it was a fallback. Refs never fall back: they name one element. `bx agent` doesn't
+get the verb: a cheap model reading an untrusted page could be talked into sending it a local file.
+**Rejected:** Playwright's buffer route (base64 through the relay, capped at 50 MB); picking one of several inputs.
+
 ## 2026-12-16 — The bx panel lives in Sal Widgets; every command goes to disk; bx can't lend itself a window
 
 **Why:** Sal didn't trust the toolbar button ("it's told me that it's working. It hasn't") and wanted every

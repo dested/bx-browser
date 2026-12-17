@@ -1,5 +1,18 @@
 # Updates
 
+## 2026-12-16 — `bx upload <target> <file...>`: local files into a page's file input
+For a Studio session that has to put five videos into YouTube Studio through `bx --chrome`. Sets the files on the
+input (hidden ones match), or clicks a button and answers its file chooser; with no match it uses the page's only
+file input and says so. Chrome gets paths, never bytes. Found on the way: Playwright treats a connectOverCDP browser as
+remote and refuses 50 MB, so the attach now passes `isLocal: true`. Windows and WSL paths both work (new
+argv/paths.ts); a missing file exits 1 (`file_not_found`) before the page is touched. Logged, and flows replay it
+(`b.upload`). 200 MB through bx.exe on headless Windows Chrome from `W:`; 60 MB through the extension in the chrome
+suite. Not tried on YouTube or Sal's Chrome. The chooser test hit the known lost-click flake
+(verify.md); setting the input directly needs no click. Also fixed two races in the chrome tests (a window
+re-lent while the extension was still hanging up). The extension and bx.exe didn't change.
+Touched: src/daemon/upload.ts, src/argv/paths.ts, session.ts, relay.ts, daemon.ts, debug.ts, src/protocol.ts, src/argv/,
+src/flows/, fixtures/app/upload.html, tests/, skill/SKILL.md, README.md, cliffnotes.md, decisions.md, verify.md
+
 ## 2026-12-16 — bx on Sal's Chrome: dead tabs, an honest button, a command log, the line to Sal Widgets
 Sal's recording: the button "says it's active, but it's not"; he wants every command, every window and a switch for
 each in one place ("sal widget but make it big"), and bx must be able to open tabs. Causes found in the live log:

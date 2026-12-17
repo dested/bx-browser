@@ -67,6 +67,8 @@ export function summarizeCmd(cmd: Cmd): string {
       return oneLine(`fill ${targetText(cmd.target)}`);
     case "select":
       return oneLine(`select ${targetText(cmd.target)}`);
+    case "upload":
+      return oneLine(`upload ${cmd.files.length} file${cmd.files.length === 1 ? "" : "s"} to ${targetText(cmd.target)}`);
     case "press":
       return oneLine(`press ${cmd.key}`);
     case "wait":

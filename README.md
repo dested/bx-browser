@@ -140,7 +140,7 @@ Flows are typechecked by `tsc`, live in version control, and cost nothing to
 run. A pass prints `PASS <name> (<ms>ms, <n> steps)`; a failure prints
 `FAIL <name> at <last step>: <message>` with the last five console errors and
 exits 1, so flows drop straight into CI or a pre-push hook. The context `b`
-carries the CLI's verbs — `open`, `click`, `fill`, `select`, `press`,
+carries the CLI's verbs — `open`, `click`, `fill`, `select`, `upload`, `press`,
 `waitText`/`waitFor`/`sleep`, the four `expect*` assertions, `snap`, `text`,
 `js`, `back`, `reload` — with `wait` split into three explicit methods and no
 `els` (a flow already knows its targets; use `text()` or `snap()` if you need
@@ -264,7 +264,7 @@ running, `bx profiles` lists them, `bx stop` shuts the current one down.
 
 Add `--headless` for CI (decided per daemon, at start), `--json` for machine
 output (includes an `ms` wall-time field), `--timeout <ms>` to override the
-5000ms default on click, fill, select, wait and expect. `BX_TIMING=1` prints
+5000ms default on click, fill, select, upload, wait and expect. `BX_TIMING=1` prints
 each command's wall time to stderr. `bx help` prints the full verb list.
 
 Artifacts: `flows/*.flow.ts` are project files — commit them like tests.

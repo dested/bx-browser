@@ -47,12 +47,19 @@ Interaction  (<target> = @ref | text:<t> | testid:<id> | label:<l> | role:<role>
   press <key>                      press a key, e.g. Enter or Control+a
   select <target> <value>          pick by value or label in a <select> or an
                                    ARIA combobox
+  upload <target> <file...>        put local files into a file input, at any size.
+                                   <target> is the input (a hidden one matches
+                                   too), its label, or the button that opens the
+                                   file chooser. If nothing matches and the page
+                                   has exactly one file input, that one is used.
+                                   Windows and WSL paths both work; a missing
+                                   file exits 1 before the page is touched
   wait <ms | selector | text>      sleep, or wait for a selector or visible text
        | --idle | --gone <target>  ...or until network + DOM are quiet, a target
        | --url <part> | --js <e>   is gone, the url contains <part>, or <e> is truthy
   expect <kind> <value>            assert; kind = text | url | visible | not-visible
 
-  Every action (click fill press select back reload mouse drag key wheel) takes:
+  Every action (click fill press select upload back reload mouse drag key wheel) takes:
   --then els|text|snap             append an observation to the same result
   --until <text>                   after the action, wait for this text to show
   --settle <ms>                    cap the post-action settle (0 skips it; by
@@ -156,7 +163,7 @@ Flags
   --sound                          when starting the daemon, don't mute Chrome
                                    (--headless mutes it, tab capture included)
   --timeout <ms>                   override the 5000ms default on click, fill,
-                                   select, wait and expect
+                                   select, upload, wait and expect
   --deadline <ms>                  give up on a command after this long (default
                                    10000, or --timeout + 5000 when longer)
   --json                           print raw JSON instead of text; exit code unchanged

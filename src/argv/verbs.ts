@@ -39,8 +39,9 @@ import {
   renderStatus,
   renderTabChange,
 } from "./format.ts";
+import { localFile } from "./paths.ts";
 import { type ArgvEnv, type Globals, LOCAL_VERBS, takeFlag, takeOption } from "./parse.ts";
-import { isSelectorLike, type MatchOpts, parseTarget } from "./target.ts";
+import { isSelectorLike, type MatchOpts, parseTarget, parseUploadTarget } from "./target.ts";
 import { USAGE } from "./usage.ts";
 
 export interface VerbIO {
@@ -392,6 +393,20 @@ export async function runVerb(g: Globals, command: string, args: string[], io: V
       return send<ActionResult>(io, g,
         { cmd: "select", target: parseTarget(target, match), value, timeoutMs, ...act },
         (d) => formatAction("selected", `${q(value)} in ${q(target)}`, d),
+      );
+    }
+
+    case "upload": {
+      const timeoutMs = takeTimeout(args);
+      const match = takeMatch(args);
+      const act = takeActionOpts(args);
+      const [target, ...raw] = args;
+      if (target === undefined || raw.length === 0) throw new CliError(2, "usage: bx upload <target> <file...>");
+      // Resolved here: the daemon's cwd is not the caller's.
+      const files = raw.map((file) => localFile(file, io.cwd));
+      return send<ActionResult>(io, g,
+        { cmd: "upload", target: parseUploadTarget(target, match), files, timeoutMs, ...act },
+        (d) => formatAction(`set ${files.length} file${files.length === 1 ? "" : "s"}`, `on ${q(target)}`, d),
       );
     }
 

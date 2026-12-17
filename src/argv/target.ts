@@ -10,6 +10,11 @@ export function isSelectorLike(s: string): boolean {
   return SELECTOR_PREFIXES.some((prefix) => s.startsWith(prefix));
 }
 
+/** An upload target: `input[type=file]` is a selector here, though other verbs read it as text. */
+export function parseUploadTarget(s: string, match: MatchOpts = {}): Target {
+  return /^input[[#.:]/i.test(s) ? { selector: s } : parseTarget(s, match);
+}
+
 /** `--exact` / `--first`, applied to text, testid, label and role targets. */
 export interface MatchOpts {
   exact?: boolean;

@@ -3,6 +3,8 @@
 
 import { writeFile } from "node:fs/promises";
 import { cmd, parseTarget } from "../client.ts";
+import { localFile } from "../argv/paths.ts";
+import { parseUploadTarget } from "../argv/target.ts";
 import type {
   ActionResult,
   BxError,
@@ -212,6 +214,16 @@ export class FlowContext {
       cmd: "select",
       target: parseTarget(target),
       value,
+    });
+  }
+
+  /** Local files into a file input, or through the chooser a button opens. Paths may be relative to the cwd. */
+  async upload(target: string, files: string | string[]): Promise<void> {
+    const paths = (typeof files === "string" ? [files] : files).map((file) => localFile(file, process.cwd()));
+    await this.step<ActionResult>(`upload ${paths.length} file${paths.length === 1 ? "" : "s"} to ${q(target)}`, {
+      cmd: "upload",
+      target: parseUploadTarget(target),
+      files: paths,
     });
   }
 

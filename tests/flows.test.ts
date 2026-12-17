@@ -144,3 +144,10 @@ test("synthesizeFlow collapses a js poll repeated back to back", () => {
   const src = synthesizeFlow([poll, { ...poll, index: 99 }, { ...poll, index: 100 }], "poll");
   expect(src.split("\n").filter((l) => l.includes("b.js(")).length).toBe(1);
 });
+
+test("synthesizeFlow replays an upload with its files", () => {
+  const src = synthesizeFlow([
+    entry({ cmd: "upload", target: { ref: 4 }, files: ["W:\\a\\x.mp4", "W:\\a\\y.mp4"] }, 'uploaded "x.mp4", "y.mp4"', "Select files"),
+  ], "upload");
+  expect(src).toContain(String.raw`  await b.upload("Select files", ["W:\\a\\x.mp4", "W:\\a\\y.mp4"]);`);
+});

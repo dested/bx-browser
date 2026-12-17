@@ -23,6 +23,7 @@ src/
     verbs.ts         every daemon verb: args → Cmd → result → stdout/stderr/exit (VerbIO)
     serve.ts         daemon POST /argv: whole command line in, CLI bytes out, or {fallback}
     format.ts        human renderers (actions, els, status, console/net, tabs)
+    paths.ts         localFile: a typed path → one this OS opens (/w, /mnt/c, \\wsl.localhost, both directions)
     target.ts        parseTarget; envelope.ts response check; usage.ts USAGE; errors.ts CliError
   maintenance.ts     bx doctor / bx gc (Bun side; dry run unless --fix / --yes; never follows links)
   chromeInstall.ts   bx chrome install: Bun.build of extension/ into ~/.bx/extension
@@ -38,6 +39,7 @@ src/
     debug.ts         /debug: Journal of every /cmd (in flight, last 200, totals, clients), process + loop counters, gc, heap snapshot
     journalFile.ts   the command log on disk: ~/.bx/journal/<day>.jsonl, every finished command, 30 days
     hideWindows.ts   forces windowsHide on every child_process.spawn (imported first; stops ffmpeg console windows)
+    upload.ts        bx upload: file checks, finding the (hidden) file input behind a target, what it received
     distill.ts       els in-page scan: shadow DOM, same-origin iframes, modals, --diff, --clickables
     observe.ts       console/net circular buffers tagged by tab, net ids + netBody, per-action error marks
     osPassword.ts    pre-launch seed of Chrome's OS blank-password cache (stops failed Windows logons)
@@ -67,7 +69,7 @@ src/
 extension/           the bx Chrome extension (MV3): manifest.json (key pins the id), src/background.ts
                      (lend/take back, chrome.debugger, CDP forwarding, judge() = what the button says; own
                      tsconfig), src/board.ts + boardWire.ts (the line to Sal Widgets' bx panel), icons/
-fixtures/app/        "TaskBox" test app served by the daemon at /fixture
+fixtures/app/        "TaskBox" test app served by the daemon at /fixture; upload.html (?case=hidden|button|label|late|two)
 flows/examples/      canonical user-facing flow examples
 skill/SKILL.md       the Claude Code skill (installed via `bx install-skill`)
 scripts/build-harness.ts  Bun.build bundle of harness.ts (+ self-heals dep dist)
@@ -89,6 +91,7 @@ tests/gpu.test.ts    --gpu adapter parsing/choice, daemon launch argv (no browse
 tests/chrome.test.ts bx --chrome end to end: Playwright's Chromium with the extension loaded, a lent
                      window driven through a real chrome daemon (relay port 7381, panel 7382; skips without Chromium)
 tests/relay.test.ts  the relay alone: a fake extension and a fake Playwright, message order forced (port 7383)
+tests/paths.test.ts  Windows ⇄ WSL path spelling (no browser)
 tests/script.test.ts, tests/target.test.ts  batch splitting, parseTarget (no browser)
 site/                bx.dested.com landing ("lines, not pages"; plans/2026-11-10-site-launch.md
                      has the visual system and where every number comes from). Vite + React +
@@ -116,6 +119,7 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
 | A verb's flags, Cmd mapping or human output | argv/verbs.ts (+ format.ts); the CLI and bx.exe both pick it up |
 | Which verbs bx.exe hands to bun | LOCAL_VERBS in argv/parse.ts AND LocalVerbs in dotnet/bx/Program.cs |
 | Agent prices / model ids | agent/pricing.ts (bump PRICES_CHECKED) |
+| Upload: which input a target means | daemon/upload.ts + session.ts uploadTarget() |
 | Output budgets | protocol.ts BUDGET |
 | Agent behavior/system prompt | agent/driver.ts |
 | Flow verbs | flows/api.ts (+ synthesize.ts mapping) |
@@ -180,7 +184,7 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
 - Git Bash mangles `/`-leading args (MSYS path conversion); cli.ts repairs
   exact-EXEPATH prefixes in main(). Belt-and-braces: MSYS_NO_PATHCONV=1.
 - Rare under load: Chrome accepts a click (Playwright reports success) but no
-  DOM event fires; vanishes on re-run. Re-run a burst of click-flavored smoke
+  DOM event fires; vanishes on re-run (upload through a button then says "no file chooser opened"; more in verify.md). Re-run a burst of click-flavored smoke
   failures before believing them.
 - `click` is Playwright `locator.click()` — a **trusted** CDP click
   (`isTrusted=true`), NOT a synthetic `dispatchEvent`/`el.click()` (the only
@@ -218,6 +222,9 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
   then cost 5 s on every command. The relay asks each tab `1` and announces it only once it answers; `status`
   lists the others as stuck and they join when they recover. Don't announce a tab any other way, and don't
   wait on page counts without a bound from `relay.announced().lastAt`.
+- ⚠ `connectOverCDP` must keep `isLocal: true`. Without it Playwright treats Chrome as remote: upload files go through
+  the relay as base64 and anything of 50 MB or more is refused. Chrome also answers `Not allowed` to DOM.setFileInputFiles
+  when the extension's "Allow access to file URLs" is off (on by default when unpacked; changing it drops the lent windows).
 - ⚠ chrome.debugger delivers answers and events on separate paths, so an event can overtake an answer. Playwright
   listens for execution contexts only after Page.getFrameTree is answered; one that slips in front is lost and
   every later evaluate on that page hangs. The relay holds a session's events while that answer is out.

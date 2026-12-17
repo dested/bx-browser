@@ -65,6 +65,7 @@ const ERROR_CODES: readonly string[] = [
   "browser_dead",
   "no_chrome",
   "deadline",
+  "file_not_found",
   "ambiguous",
   "bad_request",
   "internal",
@@ -263,6 +264,8 @@ async function dispatch(cmd: Cmd): Promise<unknown> {
       return session.press(cmd);
     case "select":
       return session.select(cmd);
+    case "upload":
+      return session.upload(cmd);
     case "wait":
       return session.wait(cmd);
     case "expect":

@@ -656,3 +656,100 @@ test(
   },
   TIMEOUT,
 );
+
+// ---------------------------------------------------------------------------
+// upload: fixtures/app/upload.html empties its input on change, as real upload
+// dialogs do, so the report has to come from the change event.
+// ---------------------------------------------------------------------------
+
+const uploads = fs.mkdtempSync(path.join(os.tmpdir(), "bx-upload-"));
+const clip = path.join(uploads, "clip.txt");
+const big = path.join(uploads, "big.mp4");
+const BIG_BYTES = 60 * 1024 * 1024; // past the 50 MB where Playwright refuses to send bytes
+fs.writeFileSync(clip, "hello upload");
+fs.writeFileSync(big, "");
+fs.truncateSync(big, BIG_BYTES);
+afterAll(() => fs.rmSync(uploads, { recursive: true, force: true }));
+
+async function uploadPage(which: string): Promise<void> {
+  ok(await cmd<OpenResult>(PROFILE, { cmd: "open", url: `${fixture}/upload.html?case=${which}` }), `open ${which}`);
+}
+
+async function received(): Promise<unknown> {
+  return JSON.parse(ok(await cmd<JsResult>(PROFILE, { cmd: "js", expression: "window.__got" }), "js").value);
+}
+
+const BOTH = [
+  { name: "big.mp4", size: BIG_BYTES },
+  { name: "clip.txt", size: 12 },
+];
+
+test(
+  "upload: a hidden input by selector and by name, a big file, and the action log",
+  async () => {
+    await uploadPage("hidden");
+    const since = ok(await cmd<ActionLogResult>(PROFILE, { cmd: "actionLog" }), "log").nextIndex;
+    const r = ok(
+      await cmd<ActionResult>(PROFILE, { cmd: "upload", target: { selector: "input[type=file]" }, files: [big, clip] }),
+      "upload",
+    );
+    expect(r.upload).toEqual({ via: "input", files: [{ name: "big.mp4", bytes: BIG_BYTES }, { name: "clip.txt", bytes: 12 }] });
+    expect(r.delta?.added).toBe(2);
+    expect(await received()).toEqual(BOTH);
+    // Chrome really opens the file: the page can read it.
+    const read = ok(await cmd<JsResult>(PROFILE, { cmd: "js", expression: "await window.__last[1].text()" }), "read");
+    expect(read.value).toContain("hello upload");
+
+    const log = ok(await cmd<ActionLogResult>(PROFILE, { cmd: "actionLog", sinceIndex: since }), "log");
+    const logged = log.entries.find((e) => e.cmd === "upload");
+    expect(logged?.text).toBe('uploaded "big.mp4", "clip.txt" to "input[type=file]"');
+
+    await uploadPage("hidden");
+    const named = ok(await cmd<ActionResult>(PROFILE, { cmd: "upload", target: { text: "filedata" }, files: [clip] }), "by name");
+    expect(named.upload?.via).toBe("input");
+  },
+  TIMEOUT,
+);
+
+test(
+  "upload: a button that opens a chooser, a label, and one that opens nothing",
+  async () => {
+    await uploadPage("button");
+    const r = ok(await cmd<ActionResult>(PROFILE, { cmd: "upload", target: { text: "Select files" }, files: [big, clip] }), "button");
+    expect(r.upload?.via).toBe("chooser");
+    expect(await received()).toEqual(BOTH);
+    const dead = await cmd<ActionResult>(PROFILE, { cmd: "upload", target: { text: "Does nothing" }, files: [clip], timeoutMs: 600 });
+    expect(dead.ok ? "" : dead.error.message).toContain("no file chooser opened");
+
+    await uploadPage("label");
+    const label = ok(await cmd<ActionResult>(PROFILE, { cmd: "upload", target: { text: "Choose a photo" }, files: [clip] }), "label");
+    expect(label.upload?.via).toBe("input");
+    const two = await cmd<ActionResult>(PROFILE, { cmd: "upload", target: { text: "Choose a photo" }, files: [big, clip] });
+    expect(two.ok ? "" : two.error.message).toContain("takes one file, got 2");
+  },
+  TIMEOUT,
+);
+
+test(
+  "upload: the only input stands in for a miss, never one of several, and a missing file touches nothing",
+  async () => {
+    await uploadPage("late");
+    const late = ok(await cmd<ActionResult>(PROFILE, { cmd: "upload", target: { text: "nope" }, files: [clip] }), "late");
+    expect(late.upload?.via).toBe("only_input");
+
+    await uploadPage("two");
+    const two = await cmd<ActionResult>(PROFILE, { cmd: "upload", target: { text: "nope" }, files: [clip], timeoutMs: 300 });
+    expect(two.ok ? "" : two.error.code).toBe("target_not_found");
+    ok(await cmd<ActionResult>(PROFILE, { cmd: "upload", target: { text: "video" }, files: [clip] }), "by name of two");
+
+    await uploadPage("hidden");
+    const gone = await cmd<ActionResult>(PROFILE, {
+      cmd: "upload",
+      target: { selector: "input[type=file]" },
+      files: [clip, path.join(uploads, "gone.mp4")],
+    });
+    expect(gone.ok ? "" : gone.error.code).toBe("file_not_found");
+    expect(await received()).toEqual([]);
+  },
+  TIMEOUT,
+);

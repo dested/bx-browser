@@ -71,6 +71,8 @@ function linesFor(entry: ActionLogEntry, flowName: string): string[] {
       return [`await b.press(${q(c.key)});`];
     case "select":
       return [`await b.select(${q(stable(entry, c.target))}, ${q(c.value)});`];
+    case "upload":
+      return [`await b.upload(${q(stable(entry, c.target))}, [${c.files.map(q).join(", ")}]);`];
     case "expect":
       return [`await b.${EXPECT_VERB[c.kind]}(${q(c.value)});`];
     case "mouse": {

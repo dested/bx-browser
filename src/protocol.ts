@@ -184,6 +184,18 @@ export const CmdSchema = z.discriminatedUnion("cmd", [
     ...actionOpts,
     ...tabPin,
   }),
+  // Local files into an <input type=file>. The target is the input (hidden ones
+  // match), its label or wrapper, or a button that opens a file chooser. With no
+  // match and exactly one file input on the page, that one is used
+  // (UploadReport.via "only_input"). Chrome reads the files itself, at any size.
+  z.object({
+    cmd: z.literal("upload"),
+    target: TargetSchema,
+    files: z.array(z.string().min(1)).min(1), // absolute, as the daemon's OS spells them (argv/paths.ts)
+    timeoutMs: z.number().optional(),
+    ...actionOpts,
+    ...tabPin,
+  }),
   z.object({
     cmd: z.literal("wait"),
     // exactly one of:
@@ -381,6 +393,7 @@ export interface BxError {
     | "browser_dead" // relaunch failed twice in a row
     | "no_chrome" // bx --chrome: no window lent, or the extension is missing or outdated; Sal has to act
     | "deadline" // the command outran its deadline (DEADLINE_HEADER)
+    | "file_not_found" // upload: a path that doesn't exist or isn't a file; the page wasn't touched
     | "ambiguous" // several equally good matches; nearMatches lists them
     | "bad_request"
     | "internal";
@@ -424,13 +437,21 @@ export interface ActionDelta {
   focused?: string; // the focused element afterwards, as `role "name"`
   newTab?: PageInfo; // a popup/tab this action opened; active when the acting tab was active (O2)
 }
+export interface UploadedFile { name: string; bytes: number }
+export interface UploadReport {
+  files: UploadedFile[]; // what the input received, read in the page
+  // input: set on the input directly; chooser: the target was clicked and opened
+  // a file chooser; only_input: nothing matched, so the page's one file input.
+  via: "input" | "chooser" | "only_input";
+}
 export interface ActionResult {
-  // returned by click/fill/press/select/mouse/drag/key/wheel/back/reload/wait
+  // returned by click/fill/press/select/upload/mouse/drag/key/wheel/back/reload/wait
   page: PageInfo;
   navigated: boolean; // url changed as a result of the action
   consoleErrors: string[]; // NEW console errors emitted during the action (max 5)
   settledMs: number; // adaptive settle wait after the action (0 when skipped)
   delta?: ActionDelta;
+  upload?: UploadReport; // upload only
   then?: { els?: ElsResult; text?: TextResult; snap?: SnapResult }; // per the action's `then`
 }
 export interface ExpectResult { pass: boolean; detail: string }
@@ -538,7 +559,7 @@ export interface StatusResult {
 }
 
 // Action log: appended for every state-changing command (open, click, fill,
-// press, select, mouse, drag, key, wheel, drive, back, reload, tabNew,
+// press, select, upload, mouse, drag, key, wheel, drive, back, reload, tabNew,
 // tabSelect, tabClose, js — flows replay js steps, which may set state) and for every
 // PASSING expect (failing expects are exploration noise and are not logged).
 // Used for flow synthesis and as the recording "transcript" — passing expects

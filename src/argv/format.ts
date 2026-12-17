@@ -13,8 +13,23 @@ import type {
   TabsResult,
 } from "../protocol.ts";
 
+const UPLOAD_NAMES_MAX = 10;
+
+function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  return bytes < 1_048_576 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1_048_576).toFixed(1)} MB`;
+}
+
 export function formatAction(verb: string, detail: string, r: ActionResult): string {
   const lines = [detail ? `✓ ${verb} ${detail}` : `✓ ${verb}`];
+  if (r.upload) {
+    const { files, via } = r.upload;
+    const shown = files.slice(0, UPLOAD_NAMES_MAX).map((f) => `${f.name} (${fileSize(f.bytes)})`);
+    if (files.length > shown.length) shown.push(`…${files.length - shown.length} more`);
+    lines.push(`input has ${files.length}: ${shown.join(", ")}`);
+    if (via === "chooser") lines.push("through the file chooser it opened");
+    if (via === "only_input") lines.push("note: nothing matched that target, so bx used the page's only file input");
+  }
   if (r.navigated) lines.push(`→ ${r.page.url} — ${r.page.title}`);
   for (const text of r.consoleErrors) lines.push(`⚠ console: ${text}`);
   const d = r.delta;

@@ -91,6 +91,17 @@ async function eventually<T>(read: () => T | Promise<T>, check: (v: T) => boolea
   return value;
 }
 
+/** Off and on again. The extension hangs up with its last window, so wait for that: a command in between meets a dead socket. */
+async function lendAgain(windowId: number): Promise<void> {
+  await hook("takeBack", windowId);
+  const left = await eventually(
+    async () => ok(await cmd<StatusResult>(CHROME_PROFILE, { cmd: "status" }), "status").chrome?.extensions.length,
+    (n) => n === 0,
+  );
+  expect(left).toBe(0);
+  await hook("lend", windowId);
+}
+
 /** A daemon's fixture app on 127.0.0.1; any live daemon serves it, so ask the one that's up. */
 function fixtureOf(port: number): string {
   return `http://127.0.0.1:${readRunFile(CHROME_PROFILE)?.port ?? port}/fixture`;
@@ -200,6 +211,24 @@ test.skipIf(!live)(
 );
 
 test.skipIf(!live)(
+  "upload hands Chrome the paths: 60 MB in a hidden input and through a chooser, nothing over the relay",
+  async () => {
+    const big = path.join(scratch, "big.mp4");
+    const bytes = 60 * 1024 * 1024;
+    fs.writeFileSync(big, "");
+    fs.truncateSync(big, bytes);
+    for (const [which, text, via] of [["hidden", "filedata", "input"], ["button", "Select files", "chooser"]] as const) {
+      ok(await cmd<OpenResult>(CHROME_PROFILE, { cmd: "open", url: `${fixture}/upload.html?case=${which}` }), `open ${which}`);
+      const r = ok(await cmd<ActionResult>(CHROME_PROFILE, { cmd: "upload", target: { text }, files: [big] }), `upload ${which}`);
+      expect(r.upload).toEqual({ via, files: [{ name: "big.mp4", bytes }] });
+      expect(await salPage?.evaluate(() => Reflect.get(window, "__got"))).toEqual([{ name: "big.mp4", size: bytes }]);
+    }
+    ok(await cmd<OpenResult>(CHROME_PROFILE, { cmd: "open", url: `${fixture}/#/tasks` }), "back to the app");
+  },
+  TIMEOUT,
+);
+
+test.skipIf(!live)(
   "a popup from a driven tab is driven too, and bx's own tabs still open in the lent window",
   async () => {
     if (!browser) throw new Error("no browser");
@@ -286,8 +315,7 @@ test.skipIf(!live)(
   async () => {
     if (!browser || !worker) throw new Error("no browser");
     const first = await firstWindowId();
-    await hook("takeBack", first);
-    await hook("lend", first);
+    await lendAgain(first);
     const opened = browser.waitForEvent("page");
     const second = await worker.evaluate(async (url) => {
       const api: unknown = Reflect.get(Reflect.get(globalThis, "chrome"), "windows");
@@ -299,9 +327,12 @@ test.skipIf(!live)(
     // The newest lent window, so the old rule would have put every new tab here.
     await hook("lend", second);
     const windowsOfNewTab = async (inWindow: number): Promise<number | undefined> => {
-      const pages = ok(await cmd<TabsResult>(CHROME_PROFILE, { cmd: "tabs" }), "tabs").pages;
       const want = inWindow === first ? "#/login" : "#/settings";
-      const index = pages.findIndex((p) => p.url.includes(want));
+      // A window just lent joins a beat later.
+      const index = await eventually(
+        async () => ok(await cmd<TabsResult>(CHROME_PROFILE, { cmd: "tabs" }), "tabs").pages.findIndex((p) => p.url.includes(want)),
+        (i) => i >= 0,
+      );
       ok(await cmd<TabsResult>(CHROME_PROFILE, { cmd: "tabSelect", index }), "tab select");
       const created = ok(await cmd<TabsResult>(CHROME_PROFILE, { cmd: "tabNew", url: "about:blank", background: true }), "tab new").created;
       const at = ok(await cmd<StatusResult>(CHROME_PROFILE, { cmd: "status" }), "status").chrome?.tabs.find((t) => t.byBx)?.windowId;
@@ -322,8 +353,7 @@ test.skipIf(!live)(
   async () => {
     const windowId = await firstWindowId();
     // Lending again brings the let-go tab back.
-    await hook("takeBack", windowId);
-    await hook("lend", windowId);
+    await lendAgain(windowId);
     const open = ok(await cmd<OpenResult>(CHROME_PROFILE, { cmd: "open", url: `${fixture}/#/settings` }), "open");
     expect(open.page.url).toContain("#/settings");
     await hook("takeBack", windowId);
@@ -563,6 +593,36 @@ test.skipIf(!live)(
     expect(status?.extensions[0]).toMatchObject({ version: "0.2.1", windows: 1 });
     const js = ok(await cmd<JsResult>(CHROME_PROFILE, { cmd: "js", expression: "document.title" }), "js");
     expect(JSON.stringify(js)).toContain("TaskBox");
+    await stopDaemon(CHROME_PROFILE);
+  },
+  TIMEOUT,
+);
+
+test.skipIf(!live)(
+  "with the extension's file access off, upload says which switch to turn on",
+  async () => {
+    if (!browser) throw new Error("no browser");
+    await ensureDaemon(CHROME_PROFILE, { headless: false });
+    const extensions = await browser.newPage();
+    await extensions.goto("chrome://extensions");
+    // Chrome restarts the extension when this changes.
+    await extensions.evaluate((extensionId) => {
+      const api: unknown = Reflect.get(Reflect.get(globalThis, "chrome"), "developerPrivate");
+      const update: unknown = typeof api === "object" && api !== null ? Reflect.get(api, "updateExtensionConfiguration") : undefined;
+      if (typeof update !== "function") throw new Error("no developerPrivate");
+      return update.call(api, { extensionId, fileAccess: false });
+    }, EXTENSION_ID);
+    await extensions.close();
+    await Bun.sleep(1500);
+    worker = browser.serviceWorkers().at(-1) ?? (await browser.waitForEvent("serviceworker"));
+    await hook("setPort", PORT);
+    await hook("lend", await firstWindowId());
+    const page = `http://127.0.0.1:${readRunFile(CHROME_PROFILE)?.port}/fixture/upload.html`;
+    ok(await cmd<OpenResult>(CHROME_PROFILE, { cmd: "open", url: page }), "open");
+    const clip = path.join(scratch, "clip.txt");
+    fs.writeFileSync(clip, "hello");
+    const r = await cmd<ActionResult>(CHROME_PROFILE, { cmd: "upload", target: { text: "filedata" }, files: [clip] });
+    expect(r.ok ? "" : `${r.error.code}: ${r.error.message}`).toMatch(/^no_chrome: .*Allow access to file URLs/);
     await stopDaemon(CHROME_PROFILE);
   },
   TIMEOUT,

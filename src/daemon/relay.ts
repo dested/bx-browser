@@ -17,6 +17,7 @@ import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
+import { toWindowsPath } from "../argv/paths.ts";
 import type { ChromeBridgeStatus, ChromeTabState } from "../protocol.ts";
 import {
   BRIDGE_PROTOCOL,
@@ -695,6 +696,14 @@ export class Relay {
     for (const event of held.events) this.sendPw(event);
   }
 
+  /** A daemon in WSL can drive Windows' Chrome, which opens upload files by their Windows names. */
+  private paramsFor(conn: ExtConn, msg: PwMsg): Record<string, unknown> | undefined {
+    const files = msg.params?.["files"];
+    if (msg.method !== "DOM.setFileInputFiles" || !Array.isArray(files)) return msg.params;
+    if (process.platform !== "linux" || !/Windows/.test(conn.hello?.userAgent ?? "")) return msg.params;
+    return { ...msg.params, files: files.map((f: unknown) => toWindowsPath(String(f), process.env["WSL_DISTRO_NAME"])) };
+  }
+
   /** Commands on a tab's own session or one of its children. */
   private async sessionCommand(msg: PwMsg, sessionId: string): Promise<unknown> {
     const tab = this.tabs.get(sessionId) ?? this.aliases.get(sessionId)?.tab;
@@ -704,7 +713,7 @@ export class Relay {
       if (msg.method === "Browser.close") return {};
       // chrome.debugger may refuse it on a tab's session, and the answer is known here.
       if (msg.method === "Target.getTargetInfo") return { targetInfo: tab.targetInfo };
-      return this.request(tab.conn, (id) => ({ type: "cdp", id, tabId: tab.tabId, method: msg.method, params: msg.params }));
+      return this.request(tab.conn, (id) => ({ type: "cdp", id, tabId: tab.tabId, method: msg.method, params: this.paramsFor(tab.conn, msg) }));
     }
     const owner = this.children.get(sessionId);
     if (owner) {
@@ -714,7 +723,7 @@ export class Relay {
         tabId: owner.tabId,
         sessionId,
         method: msg.method,
-        params: msg.params,
+        params: this.paramsFor(owner.conn, msg),
       }));
     }
     throw new Error(`No session with given id: ${sessionId}`);

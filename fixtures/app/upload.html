@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Upload fixture</title>
+<!-- ?case=hidden|button|label|late|two. Received files land in #got; window.__opened counts choosers asked for. -->
+<main id="root"></main>
+<ul id="got"></ul>
+<script>
+  const root = document.getElementById("root");
+  const got = document.getElementById("got");
+  window.__got = [];
+  function take(input) {
+    for (const f of input.files) {
+      window.__got.push({ name: f.name, size: f.size });
+      got.append(Object.assign(document.createElement("li"), { textContent: f.name }));
+    }
+    window.__last = [...input.files];
+    input.value = ""; // what real upload dialogs do: empty the input for the next pick
+  }
+  function input(attrs) {
+    const el = Object.assign(document.createElement("input"), { type: "file", multiple: true, ...attrs });
+    el.onchange = () => take(el);
+    return el;
+  }
+  const cases = {
+    // YouTube Studio's shape: the input is display:none and nothing on screen is tied to it.
+    hidden() {
+      const el = input({ name: "Filedata" });
+      el.style.display = "none";
+      root.append("Drag and drop video files", el);
+    },
+    // The button makes an input that never joins the page, and opens its chooser.
+    button() {
+      const b = Object.assign(document.createElement("button"), { textContent: "Select files" });
+        b.onclick = () => { window.__opened = (window.__opened ?? 0) + 1; input({}).click(); };
+      const dead = Object.assign(document.createElement("button"), { textContent: "Does nothing" });
+      root.append(b, dead);
+    },
+    label() {
+      const l = Object.assign(document.createElement("label"), { textContent: "Choose a photo" });
+      const el = input({ multiple: false });
+      el.style.display = "none";
+      l.append(el);
+      root.append(l);
+    },
+    late() {
+      setTimeout(cases.hidden, 600);
+    },
+    two() {
+      root.append(input({ name: "cover" }), input({ name: "video" }));
+    },
+  };
+  cases[new URLSearchParams(location.search).get("case") ?? "hidden"]();
+</script>

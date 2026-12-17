@@ -16,6 +16,7 @@ import {
   type ActionLogResult,
   type ActionDelta,
   type ActionResult,
+  type UploadReport,
   type Cmd,
   type ConsoleEntry,
   type DebugPage,
@@ -53,9 +54,10 @@ import {
 } from "./observe.ts";
 import { clearProfileLocks, describeClear } from "./orphans.ts";
 import { recordingSlug } from "./record.ts";
+import { checkFiles, fileInputs, giveFiles, inputFor, namedInputs, ONLY_INPUT, type FileInput } from "./upload.ts";
 import { Relay, RelayError, type ChromeTabRef, type RelayStatus } from "./relay.ts";
 import { BRIDGE_PORT, CHROME_PROFILE, type CommandOutcome } from "./relayWire.ts";
-import type { Browser, BrowserContext, CDPSession, Dialog, Locator, Page, Request } from "playwright-core";
+import type { Browser, BrowserContext, CDPSession, Dialog, ElementHandle, Locator, Page, Request } from "playwright-core";
 
 type CmdOf<K extends Cmd["cmd"]> = Extract<Cmd, { cmd: K }>;
 type ActionThen = NonNullable<CmdOf<"click">["then"]>;
@@ -962,7 +964,11 @@ export class Session {
     step(`attaching ${tabs} lent tab${tabs === 1 ? "" : "s"} (still going: run the command again in a few seconds)`);
     const started = Date.now();
     const { chromium } = await import("playwright-core");
-    const browser = await chromium.connectOverCDP(this.relay.cdpUrl, { timeout: 30_000 });
+    const browser = await chromium.connectOverCDP(this.relay.cdpUrl, {
+      timeout: 30_000,
+      // Chrome is on this machine. Without it, Playwright sends upload files through the relay as base64 and refuses 50 MB.
+      isLocal: true,
+    });
     console.log(`[${new Date().toISOString()}] Playwright opened ${tabs} lent tab${tabs === 1 ? "" : "s"} in ${Date.now() - started} ms`);
     const context = browser.contexts()[0];
     if (!context) {
@@ -1557,17 +1563,122 @@ export class Session {
   async click(cmd: CmdOf<"click">): Promise<ActionResult> {
     return this.runAction(cmd, cmd.tab, async (page) => {
       const { locator, stable } = await this.resolveTarget(page, cmd.target, cmd.timeoutMs);
-      const timeout = cmd.timeoutMs ?? BUDGET.DEFAULT_TIMEOUT_MS;
-      // K1: an element that is plainly clickable right now gets a trusted
-      // mouse click at its center, skipping Playwright's two-frame stability
-      // wait (~31 ms). Anything doubtful takes locator.click's full checks.
-      step("check clickable");
-      const point = await locator.evaluate(clickPoint, undefined, { timeout }).catch(() => null);
-      step("click");
-      if (point) await page.mouse.click(point.x, point.y);
-      else await locator.click({ timeout });
+      await this.clickOn(page, locator, cmd.timeoutMs ?? BUDGET.DEFAULT_TIMEOUT_MS);
       return { text: `clicked "${stable}"`, stableTarget: stable };
     }, this.settleCap(cmd.settle));
+  }
+
+  /**
+   * K1: an element that is plainly clickable right now gets a trusted mouse
+   * click at its center, skipping Playwright's two-frame stability wait
+   * (~31 ms). Anything doubtful takes locator.click's full checks.
+   */
+  private async clickOn(page: Page, locator: Locator, timeout: number): Promise<void> {
+    step("check clickable");
+    const point = await locator.evaluate(clickPoint, undefined, { timeout }).catch(() => null);
+    step("click");
+    if (point) await page.mouse.click(point.x, point.y);
+    else await locator.click({ timeout });
+  }
+
+  /** Files into a file input: set on it directly, or through the chooser its button opens (upload.ts). */
+  async upload(cmd: CmdOf<"upload">): Promise<ActionResult> {
+    // Before anything touches the page (or launches a browser).
+    const files = await checkFiles(cmd.files);
+    let report: UploadReport | undefined;
+    const result = await this.runAction(cmd, cmd.tab, async (page) => {
+      const timeout = cmd.timeoutMs ?? BUDGET.DEFAULT_TIMEOUT_MS;
+      const deadline = Date.now() + timeout;
+      const left = (): number => Math.max(250, deadline - Date.now());
+      const found = await this.uploadTarget(page, cmd.target, cmd.timeoutMs);
+      let { input } = found;
+      let via: UploadReport["via"] = found.only ? "only_input" : "input";
+      if (input === null) {
+        via = "chooser";
+        const opening = page.waitForEvent("filechooser", { timeout: left() }).catch(() => null);
+        await this.clickOn(page, found.locator, left());
+        step("wait for the file chooser");
+        const chooser = await opening;
+        if (chooser === null) {
+          const inputs = (await fileInputs(page)).length;
+          const hint = inputs === 0 ? "" : `; the page has ${inputs} file input${inputs === 1 ? "" : "s"}: bx upload '[type="file"]' …`;
+          throw { code: "timeout", message: `clicked "${found.stable}" but no file chooser opened${hint}` };
+        }
+        input = chooser.element();
+      }
+      step("set the files");
+      try {
+        report = { files: await giveFiles(input, files, left()), via };
+      } catch (err) {
+        if (this.chrome && /Not allowed/.test(errorMessage(err))) {
+          throw {
+            code: "no_chrome",
+            message:
+              'Chrome won\'t let the bx extension hand over local files: in chrome://extensions open bx\'s Details, turn on "Allow access to file URLs", then lend the window again',
+          };
+        }
+        throw err;
+      }
+      const names = report.files.map((f) => `"${f.name}"`).join(", ");
+      return { text: `uploaded ${names} to "${found.stable}"`, stableTarget: found.stable };
+    }, this.settleCap(cmd.settle));
+    if (report) result.upload = report;
+    return result;
+  }
+
+  /**
+   * What an upload lands on: a file input (`input`), or the element to click
+   * for a chooser. Visible elements rank first, as for every verb; then a file
+   * input the target names, hidden or not; then the page's only file input.
+   */
+  private async uploadTarget(
+    page: Page,
+    target: Target,
+    timeoutMs: number | undefined,
+  ): Promise<Resolved & { input: ElementHandle<Node> | null; only: boolean }> {
+    const direct = (i: FileInput, stable: string, only: boolean) => ({
+      locator: page.locator(ONLY_INPUT).first(),
+      stable,
+      input: i.handle,
+      only,
+    });
+    let miss: unknown = null;
+    let inputs: FileInput[] = [];
+    // At once first: a hidden input named by the target shouldn't cost the whole poll.
+    for (const wait of [0, timeoutMs]) {
+      try {
+        const resolved = await this.resolveTarget(page, target, wait);
+        if ("selector" in target) {
+          // Selectors resolve lazily; attached is enough here, hidden or not.
+          const until = Date.now() + Math.min(wait ?? BUDGET.DEFAULT_TIMEOUT_MS, 2000);
+          while ((await resolved.locator.count()) === 0) {
+            if (Date.now() >= until) throw { code: "target_not_found", message: `nothing matches ${target.selector}` };
+            await sleep(100);
+          }
+        }
+        step("find the file input");
+        const el = await resolved.locator.elementHandle({ timeout: timeoutMs ?? BUDGET.DEFAULT_TIMEOUT_MS });
+        if (el === null) throw { code: "target_not_found", message: `"${resolved.stable}" left the page` };
+        return { ...resolved, input: await inputFor(el, resolved.stable), only: false };
+      } catch (err) {
+        if (!isMiss(err)) throw err;
+        miss = err;
+      }
+      inputs = await fileInputs(page);
+      const named = namedInputs(inputs, target);
+      const first = named[0];
+      if (first && (named.length === 1 || ("first" in target && target.first === true))) return direct(first, first.stable, false);
+      if (named.length > 1) {
+        throw {
+          code: "ambiguous",
+          message: `${named.length} file inputs match equally well (${named.map((i) => `"${i.stable}"`).join(", ")}) — use a selector, --exact, or --first`,
+        };
+      }
+    }
+    // Never for a ref: that names one element, and it isn't there.
+    const only = inputs.length === 1 ? inputs[0] : undefined;
+    if (only && !("ref" in target)) return direct(only, ONLY_INPUT, true);
+    throw miss;
   }
 
   async fill(cmd: CmdOf<"fill">): Promise<ActionResult> {

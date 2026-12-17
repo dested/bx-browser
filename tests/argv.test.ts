@@ -358,7 +358,9 @@ describe.if(PARITY_PROFILE !== undefined)("parity: bx.exe vs bun src/cli.ts", ()
 
   const bun = (...argv: string[]): Run => runWith("bun", [...g, ...argv]);
   function reset(setup: string[][] = []): void {
-    const steps = [["tab", "close", "--all"], ["open", `${fixture}#/login`], ["js", "localStorage.clear(); 1"], ["reload"], ...setup];
+    const steps = [["tab", "close", "--all"], ["open", `${fixture}#/login`], ["js", "localStorage.clear(); 1"], ["reload"], ...setup].map((argv) =>
+      argv.map((a) => a.replace("<fixture>", fixture)),
+    );
     for (const argv of steps) {
       const r = bun(...argv);
       if (r.exit !== 0) throw new Error(`setup ${argv.join(" ")}: ${r.stderr}`);
@@ -382,6 +384,8 @@ describe.if(PARITY_PROFILE !== undefined)("parity: bx.exe vs bun src/cli.ts", ()
     { name: "fill", argv: ["fill", "Email", "demo@taskbox.test"] },
     { name: "press", argv: ["press", "Enter"], setup: [...login, ["fill", "What needs doing?", "milk"]] },
     { name: "select: not a select", argv: ["select", "Email", "x", "--timeout", "500"] },
+    { name: "upload", argv: ["upload", "input[type=file]", jsFile], setup: [["open", "<fixture>/upload.html"]] },
+    { name: "upload: missing file", argv: ["upload", "x", path.join(scratch, "gone.mp4")], readOnly: true },
     { name: "wait ms", argv: ["wait", "10"], readOnly: true },
     { name: "wait text", argv: ["wait", "Sign in"], readOnly: true },
     { name: "wait --idle", argv: ["wait", "--idle"], readOnly: true },

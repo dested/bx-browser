@@ -43,7 +43,7 @@ function connect<T>(url: string, parse: (raw: string) => T, onMessage: (msg: T, 
 }
 
 /** Lends one window; `answer` decides what each tab says to a CDP request (null: nothing). */
-async function extension(tabs: number[], answer: (msg: Extract<DaemonMsg, { type: "cdp" }>, say: (m: ExtMsg) => void) => void): Promise<WebSocket> {
+async function extension(tabs: number[], answer: (msg: Extract<DaemonMsg, { type: "cdp" }>, say: (m: ExtMsg) => void) => void, userAgent = "Chrome/1"): Promise<WebSocket> {
   const ws = await connect(
     `ws://127.0.0.1:${PORT}/extension`,
     (raw) => DaemonMsgSchema.parse(JSON.parse(raw)),
@@ -66,7 +66,7 @@ async function extension(tabs: number[], answer: (msg: Extract<DaemonMsg, { type
     },
     `chrome-extension://${EXTENSION_ID}`,
   );
-  ws.send(JSON.stringify({ type: "hello", protocol: BRIDGE_PROTOCOL, version: "0.0.0", userAgent: "Chrome/1" } satisfies ExtMsg));
+  ws.send(JSON.stringify({ type: "hello", protocol: BRIDGE_PROTOCOL, version: "0.0.0", userAgent } satisfies ExtMsg));
   ws.send(JSON.stringify({ type: "windows", windows: [{ windowId: 1, lentAt: 1 }] } satisfies ExtMsg));
   return ws;
 }
@@ -114,4 +114,25 @@ test("Playwright is shown only the tabs that answer, in the extension's order, a
   (answerTwo as () => void)();
   for (let i = 0; i < 50 && shown.length < 3; i++) await Bun.sleep(10);
   expect(shown).toEqual(["1", "3", "2"]);
+});
+
+test.skipIf(process.platform !== "linux")("a daemon in WSL names upload files the way Windows' Chrome opens them", async () => {
+  const asked: unknown[] = [];
+  const answer = (msg: Extract<DaemonMsg, { type: "cdp" }>, say: (m: ExtMsg) => void): void => {
+    if (msg.method === "DOM.setFileInputFiles") asked.push(msg.params);
+    say({ type: "result", id: msg.id, result: {} });
+  };
+  await extension([7], answer, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/158.0.0.0");
+  await relay.waitForLent({ connectMs: 1000, readyMs: 1000 });
+  let session = "";
+  let done = false;
+  const pw = await connect<Cdp>(relay.cdpUrl, (raw) => JSON.parse(raw), (msg) => {
+    if (msg.method === "Target.attachedToTarget") session = msg.params?.sessionId ?? "";
+    if (msg.id === 2) done = true;
+  });
+  pw.send(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
+  for (let i = 0; i < 50 && session === ""; i++) await Bun.sleep(10);
+  pw.send(JSON.stringify({ id: 2, method: "DOM.setFileInputFiles", sessionId: session, params: { objectId: "1", files: ["/mnt/c/a/x.mp4", "/w/b.mp4"] } }));
+  for (let i = 0; i < 50 && !done; i++) await Bun.sleep(10);
+  expect(asked).toEqual([{ objectId: "1", files: ["C:\\a\\x.mp4", "W:\\b.mp4"] }]);
 });

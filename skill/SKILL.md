@@ -95,6 +95,7 @@ go quiet, capped at 1s); `--settle 0` skips it.
 | open | `bx open <url>` | navigate; prints title + element list |
 | els | `bx els [--all] [--filter <text>]` | numbered interactive elements |
 | click / fill / select | `bx click <target>` · `bx fill <t> <v>` · `bx select <t> <v>` | auto-wait |
+| upload | `bx upload <target> <file...>` | local files into a file input, any size; see "Upload files" |
 | press | `bx press <key>` | one-shot key/chord: `Enter`, `Control+a` |
 | wait | `bx wait <text\|selector\|ms>` · `--idle` · `--gone <t>` · `--url <part>` · `--js <expr>` | number = sleep, else wait visible |
 | expect | `bx expect text\|url\|visible\|not-visible <value>` | exit 1 on fail; `--timeout <ms>` |
@@ -132,6 +133,25 @@ the adapter. `BX_GPU` sets a default; `--chrome-arg <switch>` (repeatable) or
 **Sound:** headless Chrome is muted, tab capture included. `--sound` on the
 command that starts the daemon leaves it unmuted.
 
+## Upload files
+
+```bash
+bx upload 'input[type=file]' /w/junk/app/a.mp4 'W:\junk\app\b.mp4'   # hidden inputs match too
+bx upload "Select files" ./photo.png                                  # a button: bx clicks it and answers the chooser
+```
+
+`<target>` is the input (by selector, or by its name, id, test id or label), or
+the button that opens the file chooser. When nothing matches and the page has
+exactly one file input, bx uses that one and says so. Chrome opens the files
+itself, so size doesn't matter. All the files for one `multiple` input go in one
+call. The result lists what the input received, and that is all it proves: wait for the
+app's own sign that the upload finished (`--until "<text>"`, `bx wait`).
+
+- A missing file exits 1 (`file_not_found`) before the page is touched.
+- If the target opens a menu or a dialog rather than a chooser, `bx click` it
+  first, then `bx upload 'input[type=file]' …`.
+- `bx agent` can't upload: do that step yourself.
+
 ## The user's own Chrome: `bx --chrome`
 
 Only when the user asks for their own Chrome in this conversation: never on
@@ -156,6 +176,9 @@ yourself a window, so never try. Every verb works the same (`bx --chrome els`, `
 - A tab that doesn't answer (an alert left open, a hung page) is left out and
   holds nothing up; `bx --chrome status` lists it under `stuck`, and it comes
   back by itself. If it's the one you need, tell the user what to close.
+- `upload` needs the extension's "Allow access to file URLs" switch (on by
+  default for an unpacked extension). If it's off, the command exits 3 and names
+  it; only the user can turn it on, and then they lend the window again.
 - `--profile`, `--headless`, `--gpu`, `--sound` and `--chrome-arg` don't apply.
 - One-time setup: `bx chrome install`, then in each Chrome profile the user
   opens chrome://extensions, turns on Developer mode and loads
