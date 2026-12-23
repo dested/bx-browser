@@ -7,7 +7,6 @@
 // 0.3.221 build bills claude-haiku-5-5 at $5/$25). The budget cap therefore
 // runs on this table; the SDK's figure is shown beside it, never instead.
 
-import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentModel } from "../protocol.ts";
 
 export const PRICES_CHECKED = "2026-12-23";
@@ -16,11 +15,6 @@ export const MODEL_IDS: Record<AgentModel, string> = {
   haiku: "claude-haiku-5-5",
   sonnet: "claude-sonnet-5-6",
   opus: "claude-opus-5-6",
-};
-
-/** Tiers absent here run at the model's own default. Sonnet 5.6 dropped its default to medium; the ladder counts on high. */
-export const MODEL_EFFORT: Partial<Record<AgentModel, EffortLevel>> = {
-  sonnet: "high",
 };
 
 interface Band {

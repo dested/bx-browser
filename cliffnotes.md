@@ -62,7 +62,7 @@ src/
     tools.ts         bx verbs as Agent SDK MCP tools (text in, text out)
     driver.ts        runAgent: haiku→sonnet(→opus opt-in) ladder, escalates only on a
                      fail report or stall; governance (--budget/--max-wall/stall), --vision
-    pricing.ts       model ids, effort + dated price table (est=$); the SDK's own table lags
+    pricing.ts       model ids + dated price table (est=$); the SDK's own table lags
   bench/bench.ts     bun run bench [--agent | --agent-suite] → bench-results.json
   bench/agentSuite.ts  12 hidden-checked agent tasks → bench-agent-results.json
   bench/pages/       bench-only pages (modal, select, popup, filter, scroll, help)

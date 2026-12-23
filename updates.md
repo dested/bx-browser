@@ -1,5 +1,11 @@
 # Updates
 
+## 2026-12-23 — `bx agent`'s Sonnet tier is back on Claude Code's default effort, `medium`: the `high` override is gone
+The entry below assumed 5.5 ran at high. The recorded sessions say medium for all 99 found from 2026-10-21 to 2026-12-04
+(Claude Code 2.1.296). Only the 2026-10-12 benchmark ran at high (11 sessions found, Claude Code 2.1.221). 5.6 with nothing set
+records medium.
+Touched: src/agent/pricing.ts, src/agent/driver.ts, cliffnotes.md
+
 ## 2026-12-23 — `bx agent`'s Sonnet tier runs Sonnet 5.6 (`claude-sonnet-5-6`) at effort `high`; cache reads priced per tier
 Sonnet 5.6's own default effort is medium, 5.5's was high, so `MODEL_EFFORT` pins high. Cache reads were billed at 0.1 of
 input for every tier; Opus and Sonnet 5.x are 0.05 (Haiku stays 0.1), so `est=$` was high for those two and `--budget` cut them
