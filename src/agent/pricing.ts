@@ -7,14 +7,20 @@
 // 0.3.221 build bills claude-haiku-5-5 at $5/$25). The budget cap therefore
 // runs on this table; the SDK's figure is shown beside it, never instead.
 
+import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentModel } from "../protocol.ts";
 
-export const PRICES_CHECKED = "2026-10-12";
+export const PRICES_CHECKED = "2026-12-23";
 
 export const MODEL_IDS: Record<AgentModel, string> = {
   haiku: "claude-haiku-5-5",
-  sonnet: "claude-sonnet-5-5",
+  sonnet: "claude-sonnet-5-6",
   opus: "claude-opus-5-6",
+};
+
+/** Tiers absent here run at the model's own default. Sonnet 5.6 dropped its default to medium; the ladder counts on high. */
+export const MODEL_EFFORT: Partial<Record<AgentModel, EffortLevel>> = {
+  sonnet: "high",
 };
 
 interface Band {
@@ -33,7 +39,8 @@ export const PRICING: Record<AgentModel, TierPrice> = {
   opus: { input: 4, output: 20 },
 };
 
-export const CACHE_READ_RATE = 0.1; // cache reads bill at a tenth of the input rate
+/** Cache reads, as a share of the input rate. */
+export const CACHE_READ_RATE: Record<AgentModel, number> = { haiku: 0.1, sonnet: 0.05, opus: 0.05 };
 export const CACHE_WRITE_5M_RATE = 1.25; // 5-minute cache writes: 125% of input
 export const CACHE_WRITE_1H_RATE = 2; // 1-hour cache writes (the SDK's default): 200% of input
 
@@ -65,7 +72,7 @@ export function costUsd(tier: AgentModel, t: Tokens, longPrompt?: boolean): numb
   const band = long && price.longPrompt !== undefined ? price.longPrompt : price;
   const input =
     t.input +
-    t.cacheRead * CACHE_READ_RATE +
+    t.cacheRead * CACHE_READ_RATE[tier] +
     t.cacheWrite5m * CACHE_WRITE_5M_RATE +
     t.cacheWrite1h * CACHE_WRITE_1H_RATE;
   return (input * band.input + t.output * band.output) / 1_000_000;

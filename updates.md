@@ -1,5 +1,11 @@
 # Updates
 
+## 2026-12-23 — `bx agent`'s Sonnet tier runs Sonnet 5.6 (`claude-sonnet-5-6`) at effort `high`; cache reads priced per tier
+Sonnet 5.6's own default effort is medium, 5.5's was high, so `MODEL_EFFORT` pins high. Cache reads were billed at 0.1 of
+input for every tier; Opus and Sonnet 5.x are 0.05 (Haiku stays 0.1), so `est=$` was high for those two and `--budget` cut them
+off early. One real Sonnet run: pass, est $0.0554, sdk $0.0555. The 2026-10-12 benchmark keeps its 5.5 labels and old rate.
+Touched: src/agent/pricing.ts, src/agent/driver.ts, src/protocol.ts, cliffnotes.md
+
 ## 2026-12-23 — `bx agent --opus` runs Opus 5.6 (`claude-opus-5-6`); same prices, the 2026-10-12 benchmark stays labelled 5.5
 Touched: src/agent/pricing.ts, src/argv/usage.ts, src/protocol.ts, README.md, skill/SKILL.md, site/src/data/skill-source.ts
 

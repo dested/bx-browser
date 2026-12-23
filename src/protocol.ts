@@ -613,7 +613,7 @@ export interface AgentRunOptions {
   vision?: boolean;
   /** estimated-spend ceiling in USD across ALL rungs; the run aborts mid-rung
    * when the estimate crosses it and still emits a synthesized fail report.
-   * Estimate = per-tier token pricing, cache reads billed at 10% of input.
+   * Estimate = per-tier token pricing, cache reads at their own per-tier rate.
    * CLI: --budget <usd>. */
   budgetUsd?: number;
   /** wall-clock ceiling in ms across all rungs; same abort semantics.
