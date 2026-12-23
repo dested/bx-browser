@@ -31,7 +31,7 @@ bx agent "log in as demo@acme.test and verify the invoice list loads" --save inv
 - Quote `est=$`, always: it is the dated price table in `src/agent/pricing.ts`
   applied to metered tokens, and includes an aborted rung's spend. `sdk=$` is the
   Agent SDK's own price table, which has lagged new models — don't quote it.
-- `--opus` allows one FINAL escalation Sonnet → Opus 5.5. Complex flows only
+- `--opus` allows one FINAL escalation Sonnet → Opus 5.6. Complex flows only
   (long multi-page journeys, gnarly canvas work) — ~2.5× Sonnet cost. Don't pass
   it by default; add it when a Sonnet attempt already failed on a task that
   genuinely needs the extra reasoning. `--model opus` runs Opus directly.

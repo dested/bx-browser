@@ -603,7 +603,7 @@ export interface AgentRunOptions {
   maxTurns?: number;
   /** stream each tool call/result to stderr as it happens. CLI: --verbose. */
   verbose?: boolean;
-  /** allow a FINAL escalation sonnet → Opus 5.5. Opt-in only (CLI: --opus);
+  /** allow a FINAL escalation sonnet → Opus 5.6. Opt-in only (CLI: --opus);
    * for complex flows — ~2× Sonnet cost. Never escalates past the tier the
    * user started at: --model opus runs Opus directly with no chain. */
   escalateOpus?: boolean;

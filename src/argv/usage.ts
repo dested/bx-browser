@@ -107,7 +107,7 @@ Flows and automation
                                    [--budget <usd>] [--max-wall <s>]
                                    [--url <u>] [--enter <js>] [--win <expr>]
                                    [--vision]
-                                   --opus allows one final escalation to Opus 5.5
+                                   --opus allows one final escalation to Opus 5.6
                                    — complex flows only, ~2× Sonnet cost
                                    --vision lets the model see screenshots
                                    (canvas/game pages; costs image tokens)

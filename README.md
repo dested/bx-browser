@@ -161,7 +161,7 @@ bx agent "win Bee Dodge" --url https://app.localhost \
 A headless Claude Agent SDK session drives bx's verbs on Haiku by default. On
 the first failure it escalates once to Sonnet, which is better at repair and
 indirection; the tier that produced the result is reported. With `--opus` a
-failed Sonnet attempt escalates one final time to **Opus 5.5** — opt-in only,
+failed Sonnet attempt escalates one final time to **Opus 5.6** — opt-in only,
 for complex flows (long multi-page journeys, hard canvas work) at ~2× Sonnet
 cost. `--model opus` starts there directly. Every run writes a turn-by-turn
 transcript to `~/.bx/agent-runs/` and a failed run's report says where it got

@@ -1,5 +1,8 @@
 # Updates
 
+## 2026-12-23 — `bx agent --opus` runs Opus 5.6 (`claude-opus-5-6`); same prices, the 2026-10-12 benchmark stays labelled 5.5
+Touched: src/agent/pricing.ts, src/argv/usage.ts, src/protocol.ts, README.md, skill/SKILL.md, site/src/data/skill-source.ts
+
 ## 2026-12-16 — `bx upload <target> <file...>`: local files into a page's file input
 For a Studio session that has to put five videos into YouTube Studio through `bx --chrome`. Sets the files on the
 input (hidden ones match), or clicks a button and answers its file chooser; with no match it uses the page's only
