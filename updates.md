@@ -1,5 +1,7 @@
 # Updates
 
+## 2026-12-25 — bx evaluated a third time (Opus 5.6): keep it, fix its answers. 10 of 12 defects from 11-09 still reproduce; bx agent bills a project's own API key. plans/2026-12-25-bx-evaluation-opus56.md
+
 ## 2026-12-23 — `bx agent`'s Sonnet tier is back on Claude Code's default effort, `medium`: the `high` override is gone
 The entry below assumed 5.5 ran at high. The recorded sessions say medium for all 99 found from 2026-10-21 to 2026-12-04
 (Claude Code 2.1.296). Only the 2026-10-12 benchmark ran at high (11 sessions found, Claude Code 2.1.221). 5.6 with nothing set
