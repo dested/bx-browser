@@ -1,5 +1,7 @@
 # Updates
 
+## 2026-12-26 — bx's answers are true, bx viewport, a native bx for WSL, b.until, a capped log, profiles that expire, a 112-line skill (the five fixes from the 12-25 evaluation). plans/2026-12-25-bx-evaluation-opus56.md
+
 ## 2026-12-25 — bx evaluated a third time (Opus 5.6): keep it, fix its answers. 10 of 12 defects from 11-09 still reproduce; bx agent bills a project's own API key. plans/2026-12-25-bx-evaluation-opus56.md
 
 ## 2026-12-23 — `bx agent`'s Sonnet tier is back on Claude Code's default effort, `medium`: the `high` override is gone
