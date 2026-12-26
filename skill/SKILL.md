@@ -29,8 +29,8 @@ dialog, `dom +14 −7`, the focus, a new tab. Read that before you run anything 
 - **See the page in the same call:** `--then els`, `--then text` or `--then snap`. (`open` always lists the elements.)
 - **Popups are cancelled unless you say otherwise.** `⚠ confirm "Delete 3 items?" was cancelled` means nothing was
   deleted: run it again with `--accept`. `--answer "text"` fills in a prompt.
-- **Several steps in one call:** `bx do "fill Email a@b.c; click Save; expect text Saved"`. It stops at the first
-  failure.
+- **Several steps in one call:** chain them: `bx fill Email a@b.c && bx click Save && bx expect text Saved`. It stops at
+  the first failure and is faster than `bx do`.
 
 ## Read state before pixels
 
