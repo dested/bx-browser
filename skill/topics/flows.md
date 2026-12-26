@@ -28,7 +28,7 @@ Steps take the same targets as the CLI, as text, @refs or selectors:
   b.expectJs(code) / expectNoConsoleErrors()
   b.check("desktop", "phone")    fails when something looks broken (bx check)
   b.viewport(390, 844, { dpr: 3, touch: true })
-  b.until(code, { timeoutMs, pollMs })
+  b.until(code, { timeoutMs, pollMs, orElse, label })
                                  waits until it is truthy and returns the value
   b.waitText(s) / waitFor(selector)
   b.js(code) / b.text(selector)  what it says, as a string (js: JSON)
@@ -40,6 +40,10 @@ however long it takes. A miss tells you the last value it saw. It looks
 every 100 ms and gives up after 5 s unless you say otherwise.
 
   const score = await b.until("window.game.over && window.game.score");
+  const tour = await b.until("window.tour", { orElse: false });  a miss is an answer
+
+It sees a state the moment it is there, which a slower loop used to miss. A list
+about to redraw still has its old rows: wait for the new ones, not for any.
 
 A flow has its own tab and closes it. Headless, the tab draws at full speed
 whatever else is open; in a visible browser it sits behind the open tab, where

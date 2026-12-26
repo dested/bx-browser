@@ -393,6 +393,16 @@ test(
     write("asks", `await b.open("${url}");`, `await b.click("Remove");`);
     write("gone", `await b.open("${url}x");`);
     write("gone-meant", `await b.open("${url}x", { status: 404 });`);
+    write(
+      "late",
+      `await b.open("${url}");`,
+      `const none = await b.until("window.nope", { timeoutMs: 150, orElse: "none" });`,
+      `if (none !== "none") throw new Error("orElse gave back " + none);`,
+      `await b.until("new Promise(() => {})", { timeoutMs: 400, label: "the promise" }).catch(async (cause) => {`,
+      `  await b.js("location.href");`,
+      `  throw new Error("wrapped: " + cause.message, { cause });`,
+      `});`,
+    );
     write("waits", `await b.open("${fixture}/layout-fine.html", { until: "Orders" });`, `await b.check("phone");`);
     fs.writeFileSync(path.join(dir, "flows", "syntax.flow.ts"), "export default (");
 
@@ -411,7 +421,11 @@ test(
     };
     try {
       const loose = await suite(["flows"], { parallel: 3 });
-      expect([loose.passed, loose.failed, loose.ok("syntax")]).toEqual([4, 1, false]);
+      expect([loose.passed, loose.failed, loose.ok("syntax")]).toEqual([4, 2, false]);
+      // A promise that never settles keeps to the wait's own limit, and the wait is what failed, not the step after it.
+      const late = loose.flows.find((f) => f.name === "late");
+      expect(late?.at).toBe("until the promise");
+      expect(late?.error).toMatch(/^wrapped: .* never became truthy \(last error: it never settled.*\) within 400 ms$/);
       expect(loose.flows.find((f) => f.name === "syntax")?.at).toBe("load");
 
       const strict = await suite(["asks", "gone", "gone-meant"], { strict: true });

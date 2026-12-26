@@ -71,6 +71,17 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/**
+ * The step an error came from, also when the flow wrapped it (`new Error(…, { cause })`)
+ * or ran more steps before throwing it. Null when the flow made the error itself.
+ */
+function failedStep(err: unknown): string | null {
+  for (let e: unknown = err, i = 0; e instanceof Error && i < 5; e = e.cause, i++) {
+    if (e instanceof FlowStepError) return e.label;
+  }
+  return null;
+}
+
 /** Why a flow file didn't load; Bun's own errors know the line. */
 function loadError(err: unknown): string {
   const at: unknown = typeof err === "object" && err !== null ? Reflect.get(err, "position") : undefined;
@@ -158,7 +169,7 @@ async function play(flow: Flow, abs: string, opts: RunOptions, print: Print): Pr
     run.ms = Date.now() - started;
   } catch (err) {
     run.ms = Date.now() - started;
-    run.at = at;
+    run.at = failedStep(err) ?? at;
     run.error =
       err instanceof FlowAssertionError
         ? err.detail

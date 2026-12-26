@@ -2064,13 +2064,26 @@ export class Session {
   /** Waits until `js` is truthy; what it ended up as, serialized. */
   private async pollJs(page: Page, js: string, timeout: number, everyMs?: number): Promise<string | undefined> {
     const source = jsPollProgram(js, BUDGET.JS_MAX_CHARS);
+    const deadline = Date.now() + timeout;
     let value: string | undefined;
     let lastError = "";
     await this.poll(
       timeout,
       async () => {
+        // A promise that never settles, or a page stuck in a loop, must not outlast the wait. The last look still
+        // gets a moment to answer.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const over = new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), Math.max(250, deadline - Date.now()));
+        });
+        const look = page.evaluate<{ truthy: boolean; json: string }>(source);
+        look.catch(() => undefined); // it may fail long after nobody waits for it
         try {
-          const read = await page.evaluate<{ truthy: boolean; json: string }>(source);
+          const read = await Promise.race([look, over]);
+          if (read === null) {
+            if (value === undefined && lastError === "") lastError = "it never settled: a promise still pending, or a page too busy to answer";
+            return false;
+          }
           lastError = "";
           value = read.json;
           return read.truthy;
@@ -2079,6 +2092,8 @@ export class Session {
           const first = (errorMessage(err).split("\n")[0] ?? "").replace(/^page\.evaluate: /, "");
           lastError = CONTEXT_GONE.test(errorMessage(err)) ? "" : first;
           return false;
+        } finally {
+          clearTimeout(timer);
         }
       },
       () => {

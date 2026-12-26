@@ -65,6 +65,17 @@ export interface AnswerOptions {
   answer?: string;
 }
 
+export interface UntilOptions {
+  /** How long to wait; default 5000. */
+  timeoutMs?: number;
+  /** How often to look; default 100. */
+  pollMs?: number;
+  /** On a miss, return this and go on instead of failing. Anything else that goes wrong still fails. */
+  orElse?: unknown;
+  /** What the step is called, in place of the start of the expression. */
+  label?: string;
+}
+
 /** What has to be true of a page before open goes on; all of them, within timeoutMs (10 s). */
 export interface OpenOptions extends AnswerOptions {
   /** This text shows. */
@@ -298,16 +309,23 @@ export class FlowContext {
   /**
    * Waits until `expression` (statements allowed; the last value counts) is
    * truthy and returns what it ended up as. The daemon does the polling, so a
-   * long wait is one command. Fails with the last value seen at the timeout.
+   * long wait is one command. A miss fails with the last value seen, or
+   * returns `orElse` when that is given.
    */
-  async until(expression: string, opts?: { timeoutMs?: number; pollMs?: number }): Promise<unknown> {
-    const label = expression.length > 40 ? `${expression.slice(0, 40)}…` : expression;
-    const r = await this.step<ActionResult>(`until ${label}`, {
-      cmd: "wait",
-      js: expression,
-      timeoutMs: opts?.timeoutMs,
-      pollMs: opts?.pollMs,
-    });
+  async until(expression: string, opts: UntilOptions = {}): Promise<unknown> {
+    const label = opts.label ?? (expression.length > 40 ? `${expression.slice(0, 40)}…` : expression);
+    let r: ActionResult;
+    try {
+      r = await this.step<ActionResult>(`until ${label}`, {
+        cmd: "wait",
+        js: expression,
+        timeoutMs: opts.timeoutMs,
+        pollMs: opts.pollMs,
+      });
+    } catch (err) {
+      if ("orElse" in opts && err instanceof FlowStepError && err.error.code === "timeout") return opts.orElse;
+      throw err;
+    }
     if (r.value === undefined || r.value === "undefined") return undefined;
     try {
       const value: unknown = JSON.parse(r.value);
