@@ -46,7 +46,7 @@ import {
   renderText,
   renderViewport,
 } from "./format.ts";
-import { localFile } from "./paths.ts";
+import { callerFile, localFile } from "./paths.ts";
 import { type ArgvEnv, type Globals, LOCAL_VERBS, takeFlag, takeOption } from "./parse.ts";
 import { isSelectorLike, type MatchOpts, parseTarget, parseUploadTarget } from "./target.ts";
 import { USAGE } from "./usage.ts";
@@ -58,10 +58,12 @@ export interface VerbIO {
   stderr(chunk: string): void;
   /** The caller's working directory; relative paths resolve against it. */
   cwd: string;
+  /** The WSL distro the caller runs in, when this process is on the Windows side. */
+  wsl?: string;
   env: ArgvEnv;
   /** Wall time since the command started, for --json "ms" and BX_TIMING. */
   elapsedMs(): number;
-  /** The caller's stdin, for `js -`. Absent in the daemon, which never serves it. */
+  /** The caller's stdin, for `js -`. The daemon has it only when the front door sent it along. */
   readStdin?(): Promise<string>;
 }
 
@@ -285,7 +287,7 @@ async function jsSource(io: VerbIO, g: Globals, args: string[]): Promise<string>
     return (await io.readStdin()).trim();
   }
   if (args.length === 1 && first !== undefined && first.startsWith("@") && first.length > 1) {
-    const file = path.resolve(io.cwd, first.slice(1));
+    const file = callerFile(first.slice(1), io.cwd, io.wsl);
     try {
       return (await readFile(file, "utf8")).trim();
     } catch {
@@ -332,7 +334,7 @@ function renderPackage(head: string, d: RecordStopResult): string {
       ? `  report   ${d.reportPath}`
       : d.distill === "running"
         ? "  report   distilling in the background — bx record status"
-        : `  report   distill failed — see ${path.join(d.dir, "distill.log")}`,
+        : `  report   distill failed — see ${d.dir}${d.dir.includes("\\") ? "\\" : "/"}distill.log`,
   );
   return lines.join("\n");
 }
@@ -353,11 +355,11 @@ function renderRecordStatus(d: RecordStatusResult): string {
 
 /**
  * Whether the daemon's /argv route can run this verb. The rest fall back to
- * the Bun CLI: LOCAL_VERBS, and `js -` (the code is on the caller's stdin).
+ * the Bun CLI: LOCAL_VERBS, and `js -` from a front door that didn't send stdin.
  */
-export function isServed(command: string, args: string[]): boolean {
+export function isServed(command: string, args: string[], hasStdin = false): boolean {
   if (LOCAL_VERBS.has(command)) return false;
-  return !(command === "js" && args.length === 1 && args[0] === "-");
+  return hasStdin || !(command === "js" && args.length === 1 && args[0] === "-");
 }
 
 // ---------------------------------------------------------------------------
@@ -615,7 +617,7 @@ export async function runVerb(g: Globals, command: string, args: string[], io: V
       // A .jpg path, --quality or --jpeg all mean JPEG.
       const jpeg = jpegFlag || quality !== undefined || (raw !== undefined && /\.jpe?g$/i.test(raw));
       // Resolved here: the daemon's cwd is not the caller's.
-      const file = raw === undefined ? undefined : path.resolve(io.cwd, raw);
+      const file = raw === undefined ? undefined : callerFile(raw, io.cwd, io.wsl);
       const target = el === undefined ? undefined : parseTarget(el);
       return send<SnapResult>(io, g, { cmd: "snap", path: file, full, stable, target, jpeg, quality }, (d) =>
         `saved ${d.path} (${d.width}x${d.height}, ${Math.max(1, Math.round(d.bytes / 1024))} KB)`,

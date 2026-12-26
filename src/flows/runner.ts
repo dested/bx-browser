@@ -6,6 +6,7 @@
 import { plugin } from "bun";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { callerFile, shownPath } from "../argv/paths.ts";
 import { CliError, cmd, formatConsoleEntry, renderEl } from "../client.ts";
 import { FlowAssertionError, FlowContext, FlowStepError } from "./api.ts";
 import type { Flow } from "./api.ts";
@@ -79,7 +80,7 @@ export async function runFlow(
   file: string,
   opts: { profile: string; record: boolean; headless?: boolean },
 ): Promise<boolean> {
-  const abs = path.resolve(process.cwd(), file);
+  const abs = callerFile(file, process.cwd(), process.env["BX_WSL"] || undefined);
   aliasFlowImport(abs);
   const mod: unknown = await import(pathToFileURL(abs).href);
   const flow = typeof mod === "object" && mod !== null ? Reflect.get(mod, "default") : undefined;
@@ -130,7 +131,7 @@ export async function runFlow(
       if (!res.ok) process.stderr.write(`✗ recording: ${res.error.message}\n`);
       else {
         const note = res.data.distill === "running" ? " (report.md distills in the background)" : "";
-        process.stdout.write(`recording → ${outDir}${note}\n`);
+        process.stdout.write(`recording → ${shownPath(outDir)}${note}\n`);
       }
     }
     // Only after recordStop: closing the recorded tab first ends its capture early.
@@ -151,7 +152,7 @@ async function reportFailure(ctx: FlowContext, name: string, label: string, err:
     process.stdout.write("  near matches:\n");
     for (const el of near) process.stdout.write(`    ${renderEl(el)}\n`);
   }
-  for (const saved of await ctx.captureFailure(base)) process.stdout.write(`  saved ${saved}\n`);
+  for (const saved of await ctx.captureFailure(base)) process.stdout.write(`  saved ${shownPath(saved)}\n`);
   for (const entry of (await ctx.consoleErrors()).slice(-FAILURE_CONSOLE_LINES)) {
     process.stdout.write(`  ${formatConsoleEntry(entry)}\n`);
   }

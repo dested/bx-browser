@@ -12,6 +12,7 @@ import { lstat, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { BX_DIR_NAME, LOGS_DIR, PROFILES_DIR, RUN_DIR } from "./constants.ts";
+import { lastUsedOf, readStamp } from "./daemon/expiry.ts";
 import {
   killTree,
   listChromes,
@@ -451,7 +452,7 @@ export interface GcOptions {
   caches?: boolean;
   /** Actually delete. Without it, gc only reports. */
   yes?: boolean;
-  /** Profile names never to delete. */
+  /** Profile names never to delete, besides the ones marked with `bx profiles keep`. */
   keep?: string[];
   bxDir?: string;
   now?: number;
@@ -507,17 +508,6 @@ export function planProfile(
   return { action: "delete", why: `unused ${Math.floor((now - c.lastUsed) / DAY_MS)}d` };
 }
 
-async function lastUsedOf(profileDir: string, logFile: string): Promise<number> {
-  const times = await Promise.all([
-    mtimeOf(path.join(profileDir, "Default", "Preferences")),
-    mtimeOf(path.join(profileDir, "Local State")),
-    mtimeOf(logFile),
-  ]);
-  let newest: number | null = null;
-  for (const t of times) if (t !== null && (newest === null || t > newest)) newest = t;
-  return newest ?? (await mtimeOf(profileDir)) ?? 0;
-}
-
 /** Runs `work` over `items` with at most `limit` in flight. */
 async function pool<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
@@ -556,9 +546,10 @@ export async function gc(opts: GcOptions = {}): Promise<GcReport> {
   const profiles = await pool(names, GC_CONCURRENCY, async (name): Promise<GcProfile> => {
     const dir = path.join(profilesDir, name);
     const [bytes, lastUsed] = await Promise.all([dirBytes(dir), lastUsedOf(dir, path.join(logsDir, `${name}.log`))]);
+    const kept = (await readStamp(dir))?.keep === true;
     const plan = planProfile(
       { name, lastUsed, live: live.has(name.toLowerCase()), chrome: chrome.has(name.toLowerCase()) },
-      { olderThanDays, keep },
+      { olderThanDays, keep: kept ? new Set([...keep, name]) : keep },
       now,
     );
     const entry: GcProfile = { name, bytes, lastUsed, ...plan };

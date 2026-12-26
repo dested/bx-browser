@@ -33,6 +33,7 @@ import {
   type HealthResult,
   type RunFile,
 } from "../protocol.ts";
+import { CHROME_PROFILE } from "../constants.ts";
 import { Session, steps } from "./session.ts";
 import {
   harnessRoutes,
@@ -46,6 +47,7 @@ import {
   recordingSlug,
 } from "./record.ts";
 import { collectDebug, heapSnapshot, Journal, parseClientTag, runGc } from "./debug.ts";
+import { expireProfiles, stampNewProfile } from "./expiry.ts";
 import { JournalFile, openJournalDir, stripUrls } from "./journalFile.ts";
 import { pruneSnaps, snapDays } from "./orphans.ts";
 import { serveArgv } from "../argv/serve.ts";
@@ -215,6 +217,7 @@ const bxDir = path.join(os.homedir(), BX_DIR_NAME);
 const runFile = path.join(bxDir, RUN_DIR, `${profile}.json`);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtureDir = path.resolve(here, "../..", "fixtures", "app");
+const EXPIRE_AFTER_MS = 30_000;
 
 for (const dir of [RUN_DIR, PROFILES_DIR, SNAPS_DIR, LOGS_DIR]) {
   await mkdir(path.join(bxDir, dir), { recursive: true });
@@ -224,6 +227,14 @@ for (const dir of [RUN_DIR, PROFILES_DIR, SNAPS_DIR, LOGS_DIR]) {
 void pruneSnaps(path.join(bxDir, SNAPS_DIR)).then((r) => {
   if (r.removed > 0) log(`pruned ${r.removed} snaps older than ${snapDays()} days (${r.bytes} bytes)`);
 });
+
+// Unused profiles, once the browser is up. A daemon that stops before then leaves it to the next one.
+if (profile !== CHROME_PROFILE) await stampNewProfile(path.join(bxDir, PROFILES_DIR, profile));
+setTimeout(() => {
+  void expireProfiles(bxDir).then((gone) => {
+    for (const p of gone) log(`expired profile "${p.name}": unused since ${new Date(p.lastUsed).toISOString().slice(0, 10)}`);
+  });
+}, EXPIRE_AFTER_MS).unref();
 
 const token = randomBytes(24).toString("hex");
 const session = new Session({ profile, headless, chromeArgs, sound, ...(gpu === undefined ? {} : { gpu }) });
@@ -571,6 +582,7 @@ async function shutdown(reason: string): Promise<void> {
   log(`shutting down: ${reason}`);
   await session.close();
   await unlink(runFile).catch(() => undefined);
+  journalFile.flush();
   process.exit(0);
 }
 

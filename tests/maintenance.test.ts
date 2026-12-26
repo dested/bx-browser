@@ -9,6 +9,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+import { expireProfiles, keepProfile, readStamp, stampNewProfile } from "../src/daemon/expiry.ts";
 import { parseCimProcesses, pruneSnaps, userDataDirOf } from "../src/daemon/orphans.ts";
 import { doctor, formatDoctor, formatGc, gc, planProfile } from "../src/maintenance.ts";
 
@@ -16,6 +17,8 @@ const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 9, 12, 12);
 // A pid far above anything Windows hands out, so it is never alive.
 const DEAD_PID = 4_194_000;
+// gc and doctor ask PowerShell for Chrome's processes: seconds each on a busy PC.
+const PROCESS_LIST_MS = 60_000;
 
 const roots: string[] = [];
 afterAll(() => {
@@ -115,7 +118,7 @@ test("doctor lists stale run files, locks, big logs and leaked recording scratch
   expect(fs.existsSync(path.join(bx, "logs", "chatty.1.log"))).toBe(true);
   expect(fs.existsSync(path.join(bx, "tmp-video", "rec-abc"))).toBe(false);
   expect((await doctor({ bxDir: bx, now: NOW })).findings).toEqual([]);
-});
+}, PROCESS_LIST_MS);
 
 test("gc is a dry run by default and deletes only stale, unprotected profiles with yes", async () => {
   const bx = tmpBx();
@@ -144,7 +147,7 @@ test("gc is a dry run by default and deletes only stale, unprotected profiles wi
   expect(fs.existsSync(path.join(pinned, "Default", "Cache"))).toBe(false);
   // Cookies and logins live outside the cache folders and survive.
   expect(fs.existsSync(path.join(pinned, "Default", "Preferences"))).toBe(true);
-});
+}, PROCESS_LIST_MS);
 
 test("gc and doctor --fix never enter or delete through a symlink or junction", async () => {
   const bx = tmpBx();
@@ -183,4 +186,49 @@ test("gc and doctor --fix never enter or delete through a symlink or junction", 
   expect(links.every((f) => !f.fixable && f.fixed === undefined)).toBe(true);
   expect(fs.existsSync(path.join(outside, "video-target", "page.webm"))).toBe(true);
   expect(fs.lstatSync(tmpLink).isSymbolicLink()).toBe(true);
-});
+}, PROCESS_LIST_MS);
+
+test("expiry takes only profiles bx stamped, unused, not kept and not in use", async () => {
+  const bx = tmpBx();
+  const old = NOW - 20 * DAY;
+  const stamped = async (name: string, lastUsed: number): Promise<string> => {
+    const dir = path.join(bx, "profiles", name);
+    await stampNewProfile(dir, old);
+    profile(bx, name, lastUsed);
+    return dir;
+  };
+  await stamped("gone", old);
+  write(path.join(bx, "logs", "gone.log"), 5, old);
+  await stamped("recent", NOW - 2 * DAY);
+  await stamped("default", old);
+  const kept = await stamped("kept", old);
+  expect(await keepProfile(kept, true)).toBe(true);
+  await stamped("live", old);
+  write(path.join(bx, "run", "live.json"), 0);
+  fs.writeFileSync(path.join(bx, "run", "live.json"), JSON.stringify({ pid: process.pid, port: 1 }));
+  await stamped("crashed", old);
+  fs.writeFileSync(path.join(bx, "run", "crashed.json"), JSON.stringify({ pid: DEAD_PID, port: 1 }));
+  // Made before stamps, and stamped too late: both stay as they were.
+  const before = profile(bx, "before-stamps", old);
+  await stampNewProfile(before);
+  expect(await readStamp(before)).toBeNull();
+  // Half deleted by a sweep that was cut short.
+  write(path.join(bx, "expired", "half-1", "f"), 5);
+
+  expect(await expireProfiles(bx, { days: 0, now: NOW })).toEqual([]);
+  const gone = await expireProfiles(bx, { days: 14, now: NOW });
+  expect(gone.map((p) => p.name).sort()).toEqual(["crashed", "gone"]);
+  expect(fs.readdirSync(path.join(bx, "profiles")).sort()).toEqual(["before-stamps", "default", "kept", "live", "recent"]);
+  expect(fs.readdirSync(path.join(bx, "expired"))).toEqual([]);
+  expect(fs.readdirSync(path.join(bx, "logs"))).toEqual(["expired-profiles.log"]);
+  expect(fs.readFileSync(path.join(bx, "logs", "expired-profiles.log"), "utf8")).toContain(" gone last used 2026-09-22\n");
+
+  // Keeping an older profile doesn't make it bx's to expire, and gc honours it too.
+  expect(await keepProfile(before, true)).toBe(true);
+  expect(await readStamp(before)).toEqual({ v: 1, keep: true });
+  const report = await gc({ bxDir: bx, now: NOW });
+  expect(report.profiles.filter((p) => p.why === "keep").map((p) => p.name).sort()).toEqual(["before-stamps", "kept"]);
+  expect(await keepProfile(before, false)).toBe(true);
+  expect(await expireProfiles(bx, { days: 14, now: NOW })).toEqual([]);
+  expect(await keepProfile(path.join(bx, "profiles", "nope"), true)).toBe(false);
+}, PROCESS_LIST_MS);

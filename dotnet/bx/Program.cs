@@ -1,7 +1,7 @@
-// bx.exe: the native front door for the bx CLI.
+// The native front door for the bx CLI: dist\bx.exe on Windows, dist/linux/bx on Linux.
 //
 // A single bx command costs a Bun start-up (~70 ms) before it does anything.
-// This exe starts in a few ms, reads ~/.bx/run/<profile>.json, posts the whole
+// This starts in a few ms, reads ~/.bx/run/<profile>.json, posts the whole
 // command line to the daemon's POST /argv, and writes back the stdout, stderr
 // and exit code the Bun CLI would have produced (src/argv/serve.ts renders
 // them with the CLI's own code). Anything it can't serve runs
@@ -10,6 +10,11 @@
 //   - a verb only the CLI runs (LocalVerbs, mirrored from src/argv/parse.ts)
 //   - the daemon answers {"fallback":true}, or 400/401/404 (nothing ran)
 // A request that reached the daemon is never re-sent, so an action can't run twice.
+//
+// In WSL the browsers and their daemons are Windows ones. The Linux build finds
+// them through ~/.bx/windows-home (scripts/build-frontdoor.ts writes it), talks to
+// them directly (localhost is shared), tells them which distro is calling so paths
+// come and go in Linux form, and hands what it can't serve to bx.exe.
 
 using System;
 using System.Buffers;
@@ -37,7 +42,19 @@ internal static partial class Program
     // Environment the daemon needs to render exactly as the CLI would.
     private static readonly string[] ForwardedEnv = ["BX_TIMING", "MSYSTEM", "EXEPATH", "CLAUDE_CODE_SESSION_ID"];
 
+    // What the Windows side needs of our environment when bx.exe takes over: WSL passes on only what WSLENV names.
+    private static readonly string[] HandedOver =
+    [
+        "CLAUDE_CODE_SESSION_ID", "BX_WSL", "BX_TIMING", "BX_GPU", "BX_CHROME_ARGS", "BX_IDLE_MINUTES", "BX_SNAP_DAYS", "BX_CHROME_PORT",
+    ];
+
     private const int FallbackCode = -1;
+
+    /// <summary>`js -`: the caller's stdin, once read. A fallback has to hand it on.</summary>
+    private static byte[]? s_stdin;
+
+    /// <summary>The Windows user's home as this distro mounts it (/mnt/c/Users/me); null outside WSL.</summary>
+    private static readonly string? WindowsHome = ReadWindowsHome();
 
     // Daemon deadlines are the real limit (drive and recordings set their own);
     // this only guarantees bx.exe can never hang forever on a wedged daemon.
@@ -46,7 +63,41 @@ internal static partial class Program
     private static int Main(string[] args)
     {
         var code = TryDaemon(args);
-        return code == FallbackCode ? RunBun(args) : code;
+        if (code != FallbackCode) return code;
+        return OperatingSystem.IsWindows() ? RunBun(args) : Replace(args);
+    }
+
+    private static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+    private static string? ReadWindowsHome()
+    {
+        if (OperatingSystem.IsWindows()) return null;
+        try
+        {
+            var path = File.ReadAllText(Path.Combine(Home, ".bx", "windows-home")).Trim();
+            return path.Length == 0 ? null : path;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static string Distro => Environment.GetEnvironmentVariable("WSL_DISTRO_NAME") ?? "";
+
+    /// <summary>The repo (or package) this binary was built into: dist\ on Windows, dist/linux/ on Linux.</summary>
+    private static string Root
+    {
+        get
+        {
+            var home = Environment.GetEnvironmentVariable("BX_HOME");
+            if (!string.IsNullOrEmpty(home)) return home;
+            return Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? ".." : "../.."));
+        }
     }
 
     /// <summary>Profile and verb, located the way extractGlobals does; null means "let the CLI decide".</summary>
@@ -87,6 +138,8 @@ internal static partial class Program
         var located = Locate(args);
         if (located is null) return FallbackCode;
         var profile = located.Value.Profile;
+        // Without a distro name the daemon can't tell where our paths are.
+        if (WindowsHome is not null && Distro.Length == 0) return FallbackCode;
 
         var run = ReadRunFile(profile);
         if (run is null) return FallbackCode;
@@ -107,6 +160,12 @@ internal static partial class Program
             // Nothing was sent: the CLI discovers or spawns a daemon and runs the command.
             return FallbackCode;
         }
+        if (located.Value.Verb == "js" && args[^1] == "-")
+        {
+            using var stdin = new MemoryStream();
+            Console.OpenStandardInput().CopyTo(stdin);
+            s_stdin = stdin.ToArray();
+        }
 
         byte[] response;
         try
@@ -124,11 +183,10 @@ internal static partial class Program
 
     private static (int Port, string Token)? ReadRunFile(string profile)
     {
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         byte[] raw;
         try
         {
-            raw = File.ReadAllBytes(Path.Combine(home, ".bx", "run", profile + ".json"));
+            raw = File.ReadAllBytes(Path.Combine(WindowsHome ?? Home, ".bx", "run", profile + ".json"));
         }
         catch (IOException)
         {
@@ -178,6 +236,8 @@ internal static partial class Program
             w.WriteEndArray();
             w.WriteString("cwd", Environment.CurrentDirectory);
             w.WriteNumber("pid", Environment.ProcessId);
+            if (WindowsHome is not null) w.WriteString("wsl", Distro);
+            if (s_stdin is not null) w.WriteString("stdin", s_stdin);
             w.WriteStartObject("env");
             foreach (var key in ForwardedEnv)
             {
@@ -322,20 +382,16 @@ internal static partial class Program
     /// </summary>
     private static int RunBun(string[] args)
     {
-        var home = Environment.GetEnvironmentVariable("BX_HOME");
-        var root = string.IsNullOrEmpty(home)
-            ? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."))
-            : home;
         var hidden = GetConsoleWindow() == IntPtr.Zero;
         var start = new ProcessStartInfo("bun")
         {
             UseShellExecute = false,
             CreateNoWindow = hidden,
-            RedirectStandardInput = hidden,
+            RedirectStandardInput = hidden || s_stdin is not null,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        start.ArgumentList.Add(Path.Combine(root, "src", "cli.ts"));
+        start.ArgumentList.Add(Path.Combine(Root, "src", "cli.ts"));
         foreach (var arg in args) start.ArgumentList.Add(arg);
 
         // Our own stdout/stderr must not leak into bun (and from bun into a
@@ -355,7 +411,8 @@ internal static partial class Program
             var stderr = Relay(child.StandardError.BaseStream, Console.OpenStandardError(), closeTarget: false);
             // stdin may stay open forever (a parent that never closes its end):
             // relay it in the background and never wait for it.
-            if (hidden) Relay(Console.OpenStandardInput(), child.StandardInput.BaseStream, closeTarget: true);
+            if (s_stdin is not null) Relay(new MemoryStream(s_stdin), child.StandardInput.BaseStream, closeTarget: true);
+            else if (hidden) Relay(Console.OpenStandardInput(), child.StandardInput.BaseStream, closeTarget: true);
             child.WaitForExit();
             stdout.Join(DrainMs);
             stderr.Join(DrainMs);
@@ -365,6 +422,83 @@ internal static partial class Program
         {
             return Fail($"bx.exe: can't start bun ({e.Message}); is it on PATH?");
         }
+    }
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static unsafe partial int execvpe(byte* file, byte** argv, byte** envp);
+
+    [LibraryImport("libc", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+    private static partial int memfd_create(string name, uint flags);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int dup2(int from, int to);
+
+    [LibraryImport("libc")]
+    private static partial IntPtr signal(int number, IntPtr handler);
+
+    private const int SigPipe = 13;
+
+    /// <summary>
+    /// Linux: becomes the CLI, so its stdio, signals and exit code are simply ours.
+    /// In WSL that is bx.exe, whose daemon and Chrome live on Windows; elsewhere the
+    /// Bun CLI. Only returns when it can't start.
+    /// </summary>
+    private static unsafe int Replace(string[] args)
+    {
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
+        {
+            if (entry.Key is string key && entry.Value is string value) environment[key] = value;
+        }
+
+        string file;
+        var argv = new List<string>();
+        if (WindowsHome is null)
+        {
+            file = "bun";
+            argv.Add(file);
+            argv.Add(Path.Combine(Root, "src", "cli.ts"));
+        }
+        else
+        {
+            file = Path.Combine(Root, "dist", "bx.exe");
+            argv.Add(file);
+            if (Distro.Length > 0) environment["BX_WSL"] = Distro;
+            var passed = environment.TryGetValue("WSLENV", out var already) && already.Length > 0 ? already : "";
+            foreach (var key in HandedOver)
+            {
+                if (environment.ContainsKey(key)) passed = passed.Length == 0 ? key : $"{passed}:{key}";
+            }
+            environment["WSLENV"] = passed;
+        }
+        argv.AddRange(args);
+
+        if (s_stdin is not null)
+        {
+            var fd = memfd_create("bx-stdin", 0);
+            if (fd < 0) return Fail("can't hand stdin on");
+            using var handle = new Microsoft.Win32.SafeHandles.SafeFileHandle(fd, ownsHandle: true);
+            RandomAccess.Write(handle, s_stdin, 0);
+            if (dup2(fd, 0) < 0) return Fail("can't hand stdin on");
+        }
+
+        // .NET ignores SIGPIPE, and an ignored signal stays ignored across exec.
+        signal(SigPipe, IntPtr.Zero);
+        var envp = new List<string>();
+        foreach (var (key, value) in environment) envp.Add($"{key}={value}");
+        execvpe(Utf8(file), Utf8Array(argv), Utf8Array(envp));
+        return Fail($"can't start {file} (errno {Marshal.GetLastPInvokeError()}); is it installed?");
+    }
+
+    // Never freed: exec takes the whole address space with it.
+    private static unsafe byte* Utf8(string s) => (byte*)Marshal.StringToCoTaskMemUTF8(s);
+
+    private static unsafe byte** Utf8Array(List<string> items)
+    {
+        var array = (byte**)Marshal.AllocCoTaskMem((items.Count + 1) * sizeof(byte*));
+        for (var i = 0; i < items.Count; i++) array[i] = Utf8(items[i]);
+        array[items.Count] = null;
+        return array;
     }
 
     private static Thread Relay(Stream from, Stream to, bool closeTarget)

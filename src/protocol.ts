@@ -33,6 +33,10 @@ export interface ArgvRequest {
   argv: string[]; // process argv after the exe, unrepaired (MSYS repair runs daemon-side)
   cwd: string; // the caller's working directory; relative paths resolve against it
   pid?: number; // for the client tag
+  stdin?: string; // `js -`: what the caller piped in
+  // The caller is a Linux program in this WSL distro and the daemon runs on
+  // Windows: cwd and path arguments arrive in Linux form, and paths go back so.
+  wsl?: string;
   // Only these are read; anything else is ignored.
   env: { BX_TIMING?: string; MSYSTEM?: string; EXEPATH?: string; CLAUDE_CODE_SESSION_ID?: string };
 }

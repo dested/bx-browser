@@ -5,6 +5,7 @@
 
 import type { ArgvRequest, ArgvResponse, Cmd, CmdResult } from "../protocol.ts";
 import { toEnvelope, isRecord } from "./envelope.ts";
+import { forCaller, pathsForCaller, windowsCwd } from "./paths.ts";
 import {
   type ArgvEnv,
   type Globals,
@@ -31,14 +32,20 @@ export interface ArgvDeps {
 
 const FALLBACK: ArgvResponse = { fallback: true };
 
+/** `js -` is only the caller's to read; anything longer than this isn't a script. */
+const STDIN_MAX = 5_000_000;
+
 const ENV_KEYS = ["BX_TIMING", "MSYSTEM", "EXEPATH", "CLAUDE_CODE_SESSION_ID"] as const;
 
 function toArgvRequest(v: unknown): ArgvRequest | null {
   if (!isRecord(v)) return null;
-  const { argv, cwd, pid, env } = v;
+  const { argv, cwd, pid, env, stdin, wsl } = v;
   if (!Array.isArray(argv) || !argv.every((a): a is string => typeof a === "string")) return null;
   if (typeof cwd !== "string" || cwd === "") return null;
   if (pid !== undefined && (typeof pid !== "number" || !Number.isInteger(pid))) return null;
+  if (stdin !== undefined && (typeof stdin !== "string" || stdin.length > STDIN_MAX)) return null;
+  // It goes into a \\wsl.localhost\<distro> path.
+  if (wsl !== undefined && (typeof wsl !== "string" || !/^[\w.-]+$/.test(wsl))) return null;
   const cleanEnv: ArgvEnv = {};
   if (env !== undefined) {
     if (!isRecord(env)) return null;
@@ -47,7 +54,14 @@ function toArgvRequest(v: unknown): ArgvRequest | null {
       if (typeof value === "string") cleanEnv[key] = value;
     }
   }
-  return { argv, cwd, ...(pid === undefined ? {} : { pid }), env: cleanEnv };
+  return {
+    argv,
+    cwd,
+    ...(pid === undefined ? {} : { pid }),
+    ...(stdin === undefined ? {} : { stdin }),
+    ...(wsl === undefined ? {} : { wsl }),
+    env: cleanEnv,
+  };
 }
 
 export async function serveArgv(body: unknown, deps: ArgvDeps): Promise<ArgvResponse> {
@@ -65,13 +79,19 @@ export async function serveArgv(body: unknown, deps: ArgvDeps): Promise<ArgvResp
   const g = parsed.globals;
   const [command, ...args] = parsed.rest;
   if (command === undefined) return FALLBACK;
-  if (g.profile !== deps.profile || !isServed(command, args)) return FALLBACK;
+  const { stdin } = req;
+  if (g.profile !== deps.profile || !isServed(command, args, stdin !== undefined)) return FALLBACK;
+  // Only a daemon on Windows has two spellings to translate between.
+  const wsl = process.platform === "win32" ? req.wsl : undefined;
+  const cwd = wsl === undefined ? req.cwd : windowsCwd(req.cwd, wsl);
 
   const startedAt = performance.now();
   let stdout = "";
   let stderr = "";
   const io: VerbIO = {
-    cwd: req.cwd,
+    cwd,
+    ...(wsl === undefined ? {} : { wsl }),
+    ...(stdin === undefined ? {} : { readStdin: () => Promise.resolve(stdin) }),
     env: req.env,
     stdout: (chunk) => {
       stdout += chunk;
@@ -88,7 +108,7 @@ export async function serveArgv(body: unknown, deps: ArgvDeps): Promise<ArgvResp
       if (note !== null) stderr += note;
       const tag = encodeClientTag({
         session: req.env.CLAUDE_CODE_SESSION_ID || undefined,
-        cwd: req.cwd,
+        cwd,
         pid: req.pid,
         via: command,
       });
@@ -100,7 +120,7 @@ export async function serveArgv(body: unknown, deps: ArgvDeps): Promise<ArgvResp
       if (!envelope.ok) return { ok: false, error: envelope.error };
       // The envelope is checked; the payload shape is the command's contract in
       // protocol.ts and is trusted here, as in client.ts's post().
-      const data = envelope.data as T;
+      const data = pathsForCaller(c.cmd, envelope.data as T, (p) => forCaller(p, wsl));
       return envelope.relaunched ? { ok: true, data, relaunched: true } : { ok: true, data };
     },
   };

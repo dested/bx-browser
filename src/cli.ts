@@ -12,12 +12,14 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CliError } from "./argv/errors.ts";
 import { type ArgvEnv, extractGlobals, type Globals, repairMsysArgs, takeFlag, takeOption, wantsHelp } from "./argv/parse.ts";
+import { pathsForCaller, shownPath } from "./argv/paths.ts";
 import { USAGE } from "./argv/usage.ts";
 import { out, printJson, reportFailure, reportTiming, runVerb, type VerbIO } from "./argv/verbs.ts";
 import {
   cmd,
   isAlive,
   listProfiles,
+  profilesDir,
   readRunFile,
   setClientVia,
   setLaunchPrefs,
@@ -25,7 +27,7 @@ import {
   stopDaemon,
 } from "./client.ts";
 import { splitScript, splitWords } from "./script.ts";
-import type { AgentModel, AgentReport, AgentRunOptions } from "./protocol.ts";
+import type { AgentModel, AgentReport, AgentRunOptions, Cmd, CmdResult } from "./protocol.ts";
 
 // ---------------------------------------------------------------------------
 // argv (CLI-only verbs)
@@ -86,9 +88,15 @@ function cliEnv(): ArgvEnv {
   };
 }
 
+/** Set by the Linux front door (dotnet/bx) when it hands a command to this CLI on Windows. */
+const wsl = process.platform === "win32" ? process.env.BX_WSL || undefined : undefined;
+
 /** The CLI side of VerbIO: HTTP to the daemon, this process's streams. */
 const io: VerbIO = {
-  send: (c, g) => cmd(g.profile, c, { headless: g.headless, deadlineMs: g.deadlineMs }),
+  send: async <T>(c: Cmd, g: Globals): Promise<CmdResult<T>> => {
+    const res = await cmd<T>(g.profile, c, { headless: g.headless, deadlineMs: g.deadlineMs });
+    return res.ok ? { ...res, data: pathsForCaller(c.cmd, res.data, shownPath) } : res;
+  },
   stdout: (chunk) => {
     process.stdout.write(chunk);
   },
@@ -96,6 +104,7 @@ const io: VerbIO = {
     process.stderr.write(chunk);
   },
   cwd: process.cwd(),
+  ...(wsl === undefined ? {} : { wsl }),
   env: cliEnv(),
   elapsedMs: () => Math.round(performance.now() - startedAt),
   readStdin: () => Bun.stdin.text(),
@@ -104,7 +113,7 @@ const io: VerbIO = {
 function renderReport(report: AgentReport): string {
   const lines = [report.status === "pass" ? "✓ PASS" : "✗ FAIL", report.summary];
   for (const item of report.evidence) lines.push(`  • ${item}`);
-  if (report.savedFlow !== undefined) lines.push(`saved flow → ${report.savedFlow}`);
+  if (report.savedFlow !== undefined) lines.push(`saved flow → ${shownPath(report.savedFlow)}`);
   const u = report.usage;
   // Anything other than a model-authored report is a run that was cut short —
   // say so on the trailer, not just inside the summary.
@@ -119,7 +128,7 @@ function renderReport(report: AgentReport): string {
       `${report.estUsd === undefined ? "" : ` est=$${report.estUsd.toFixed(4)}`}` +
       ` sdk=$${u.costUsd === null ? "n/a" : u.costUsd.toFixed(4)}`,
   );
-  if (report.transcriptPath !== undefined) lines.push(`  transcript ${report.transcriptPath}`);
+  if (report.transcriptPath !== undefined) lines.push(`  transcript ${shownPath(report.transcriptPath)}`);
   return lines.join("\n");
 }
 
@@ -267,6 +276,18 @@ async function dispatch(g: Globals, command: string, args: string[]): Promise<nu
     }
 
     case "profiles": {
+      const [sub, name] = args;
+      if (sub !== undefined) {
+        if ((sub !== "keep" && sub !== "unkeep") || name === undefined) throw new CliError(2, "usage: bx profiles [keep|unkeep <name>]");
+        const { keepProfile } = await import("./daemon/expiry.ts");
+        // A name, not a path: "../x" would write outside the profiles folder.
+        if (path.basename(name) !== name || !(await keepProfile(path.join(profilesDir(), name), sub === "keep"))) {
+          throw new CliError(1, `no profile called "${name}" (bx profiles lists them)`);
+        }
+        if (g.json) printJson(io, { name, keep: sub === "keep" });
+        else out(io, sub === "keep" ? `✓ ${name} won't expire` : `✓ ${name} is no longer kept`);
+        return 0;
+      }
       const profiles = listProfiles();
       if (g.json) {
         printJson(io, profiles);
@@ -316,12 +337,20 @@ async function dispatch(g: Globals, command: string, args: string[]): Promise<nu
     case "help":
     case "--help":
     case "-h":
-      process.stdout.write(USAGE);
+      process.stdout.write(args[0] === undefined ? USAGE : helpTopic(args[0]));
       return 0;
 
     default:
       return runVerb(g, command, args, io);
   }
+}
+
+/** `bx help games`: the parts of the manual most tasks don't need (skill/topics). */
+function helpTopic(name: string): string {
+  const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "skill", "topics");
+  const topics = fs.readdirSync(dir).filter((f) => f.endsWith(".md")).map((f) => f.slice(0, -".md".length)).sort();
+  if (!topics.includes(name)) throw new CliError(2, `no help on "${name}". Topics: ${topics.join(", ")}. Every command: bx --help`);
+  return fs.readFileSync(path.join(dir, `${name}.md`), "utf8");
 }
 
 async function main(argv: string[]): Promise<number> {

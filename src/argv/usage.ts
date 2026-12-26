@@ -155,19 +155,23 @@ Setup
                                    button lends a window to bx --chrome)
 
 Daemon
-  profiles                         list profiles and which are running
+  profiles                         list profiles and which are running. One bx created
+                                   is deleted after 14 days without use
+                                   (BX_PROFILE_DAYS, 0 = never), except:
+  profiles keep|unkeep <name>      never expire this profile, or let it again
   doctor [--fix]                   find orphaned Chromes, stale run files, profile
                                    locks, leaked recording scratch, big logs;
                                    --fix cleans what it safely can
   gc [--older-than 14d] [--keep a,b] [--caches] [--yes]
                                    list profiles unused for 14+ days with sizes;
-                                   --yes deletes them (never "default" or a
-                                   running one); --caches also empties every
-                                   profile's HTTP/code/GPU caches
+                                   --yes deletes them (never "default", a kept
+                                   or a running one); --caches also empties
+                                   every profile's HTTP/code/GPU caches
   stop [--all]                     shut this profile's daemon down; --all stops
                                    every daemon. Idle daemons also exit on their
                                    own after 15 min (BX_IDLE_MINUTES, 0 = never)
-  help                             this text
+  help [<topic>]                   this text, or a page on flows, games, record,
+                                   upload, chrome, agent or setup
 
 Flags
   --profile <name>                 browser session to use (default: "default")

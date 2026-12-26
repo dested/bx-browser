@@ -4,6 +4,7 @@
 // BX_PARITY_PROFILE=<profile> and a built dist/bx.exe:
 //
 //   BX_PARITY_PROFILE=frontdoor-dev bun test tests/argv.test.ts
+//   (BX_PARITY_PART=1/3, 2/3, 3/3 on three profiles to run it in parts)
 
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -14,7 +15,7 @@ import { toEnvelope } from "../src/argv/envelope.ts";
 import { CliError } from "../src/argv/errors.ts";
 import { extractGlobals, type Globals, modeNoteText, repairMsysArgs, wantsHelp } from "../src/argv/parse.ts";
 import { serveArgv } from "../src/argv/serve.ts";
-import { launchArgs, readRunFile } from "../src/client.ts";
+import { cmd, launchArgs, readRunFile } from "../src/client.ts";
 import { isServed, runVerb, type VerbIO } from "../src/argv/verbs.ts";
 import type { ActionResult, ArgvResponse, Cmd, CmdResult } from "../src/protocol.ts";
 
@@ -429,13 +430,24 @@ describe.if(PARITY_PROFILE !== undefined)("parity: bx.exe vs bun src/cli.ts", ()
   fs.writeFileSync(jsFile, "const t = document.title;\nt.length");
 
   const bun = (...argv: string[]): Run => runWith("bun", [...g, ...argv]);
-  function reset(setup: string[][] = []): void {
-    const steps = [["tab", "close", "--all"], ["open", `${fixture}#/login`], ["js", "localStorage.clear(); 1"], ["reload"], ...setup].map((argv) =>
-      argv.map((a) => a.replace("<fixture>", fixture)),
-    );
-    for (const argv of steps) {
-      const r = bun(...argv);
-      if (r.exit !== 0) throw new Error(`setup ${argv.join(" ")}: ${r.stderr}`);
+  // In this process: a CLI start for each step would be most of the suite's time.
+  async function reset(setup: string[][] = []): Promise<void> {
+    const steps = [["tab", "close", "--all"], ["open", `${fixture}#/login`], ["js", "localStorage.clear(); 1"], ["reload"], ...setup];
+    let err = "";
+    const io: VerbIO = {
+      send: (c) => cmd(profile, c, { headless: true }),
+      stdout: () => {},
+      stderr: (chunk) => {
+        err += chunk;
+      },
+      cwd: process.cwd(),
+      env: {},
+      elapsedMs: () => 0,
+    };
+    for (const step of steps) {
+      const [verb = "", ...args] = step.map((a) => a.replace("<fixture>", fixture));
+      const exit = await runVerb(globals({ profile, headless: true }), verb, args, io);
+      if (exit !== 0) throw new Error(`setup ${step.join(" ")}: ${err}`);
     }
   }
 
@@ -453,8 +465,8 @@ describe.if(PARITY_PROFILE !== undefined)("parity: bx.exe vs bun src/cli.ts", ()
     { name: "els --from", argv: ["els", "--all", "--from", "1"] },
     { name: "viewport", argv: ["viewport", "500x400", "--dpr", "2"] },
     { name: "viewport read", argv: ["viewport"], readOnly: true },
-    { name: "text --from", argv: ["text", "--from", "5"] },
-    { name: "console --all --page", argv: ["console", "--all", "--page"] },
+    { name: "text --from", argv: ["text", "--from", "5"], readOnly: true },
+    { name: "console --all --page", argv: ["console", "--all", "--page"], readOnly: true },
     { name: "els --diff", argv: ["els", "--diff"], setup: [["els"]] },
     { name: "click: login error", argv: ["click", "Sign in"] },
     { name: "click: navigates", argv: ["click", "Sign in", "--then", "els"], setup: login.slice(0, 2) },
@@ -508,7 +520,7 @@ describe.if(PARITY_PROFILE !== undefined)("parity: bx.exe vs bun src/cli.ts", ()
 
   test(
     "every served verb prints the same bytes and exit code, human and --json",
-    () => {
+    async () => {
       const first = bun("js", "1");
       if (first.exit !== 0) throw new Error(first.stderr);
       // The daemon serves the fixture on its own port.
@@ -518,7 +530,9 @@ describe.if(PARITY_PROFILE !== undefined)("parity: bx.exe vs bun src/cli.ts", ()
       const diffs: string[] = [];
       let compared = 0;
       let retried = 0;
-      for (const c of cases) {
+      // BX_PARITY_PART=2/3 runs a third of the cases, so parts can go side by side on their own profiles.
+      const [part = 1, parts = 1] = (process.env.BX_PARITY_PART ?? "1/1").split("/").map(Number);
+      for (const c of cases.filter((_, i) => i % parts === part - 1)) {
         for (const json of [false, true]) {
           const argv = [...g, ...(json ? ["--json"] : []), ...c.argv.map((a) => a.replace("<fixture>", fixture))];
           // The daemon itself isn't byte-stable run to run (a settle that ends
@@ -529,7 +543,7 @@ describe.if(PARITY_PROFILE !== undefined)("parity: bx.exe vs bun src/cli.ts", ()
           for (let attempt = 0; attempt < 3; attempt++) {
             const runs: Run[] = [];
             for (const front of ["bun", "exe"] as const) {
-              if (!c.readOnly || runs.length === 0) reset(c.setup);
+              if (!c.readOnly || runs.length === 0) await reset(c.setup);
               runs.push(runWith(front, argv, c.env));
             }
             const [a, b] = runs;
