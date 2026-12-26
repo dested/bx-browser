@@ -53,10 +53,6 @@ Same two lines on macOS, Linux, and Windows. The skill is what makes it
 automatic: Claude Code reaches for bx on its own whenever a browser task shows
 up — after installing, just say "use bx to verify your changes".
 
-`bx agent` runs through the Agent SDK on the login Claude Code already has: no
-API key and no separate bill. An `ANTHROPIC_API_KEY` in your environment, or in
-the `.env` of the folder you run it from, is never passed on.
-
 From a checkout instead:
 
 ```bash
@@ -145,43 +141,6 @@ carries the CLI's verbs — `open`, `click`, `fill`, `select`, `upload`, `press`
 page state). See `flows/examples/verify-toggle.flow.ts` for the
 assert-and-capture shape.
 
-## Agent
-
-```bash
-bx agent "log in as demo@acme.test and verify the invoice list loads"
-bx agent "add the second item to the cart and check the total" --save cart
-bx agent "reproduce the toggle bug on the settings page" --model sonnet
-bx agent "win Bee Dodge" --url https://app.localhost \
-  --enter "window.__studio.getState().setPlaying(true)" \
-  --win "window.__play.runner.status === 'won'" --budget 0.30
-```
-
-A headless Claude Agent SDK session drives bx's verbs on Haiku by default. On
-the first failure it escalates once to Sonnet, which is better at repair and
-indirection; the tier that produced the result is reported. With `--opus` a
-failed Sonnet attempt escalates one final time to **Opus 5.6** — opt-in only,
-for complex flows (long multi-page journeys, hard canvas work) at ~2× Sonnet
-cost. `--model opus` starts there directly. Every run writes a turn-by-turn
-transcript to `~/.bx/agent-runs/` and a failed run's report says where it got
-stuck; `--verbose` streams the drive live, `--max-turns <n>` raises the
-per-attempt budget (default 40) for long tasks. On a canvas app, entry
-discovery — "how do I open X" — is the real cost sink, not the task itself:
-`--url <u>` opens the page, `--enter <js>` runs setup before the model's first
-turn (and again on each escalation rung), and `--win <expr>` is both handed to
-the model as the success predicate and verified by the driver before a pass is
-accepted. What comes back is a
-short structured report — pass/fail, one-paragraph summary, evidence lines,
-turns, token usage — not a transcript. With `--save <name>` the actions actually
-taken AND the assertions that passed are synthesized into
-`flows/<name>.flow.ts` using replay-stable targets (testids and accessible
-names, never refs), so the next run is deterministic.
-
-**Fan out freely.** Every agent run is pinned to its own browser tab with its
-own element-ref registry — concurrent agents cannot navigate or scan each
-other's pages, and your own `bx` commands (which use the active tab) don't
-collide with them either. Measured on a real production app: 5 concurrent
-agents, 7/7 task correctness, $0.02–0.06 per task on Haiku.
-
 ## Canvas and games
 
 When there's no DOM to target — canvas games, charts, drag-and-drop — drive by
@@ -197,8 +156,7 @@ bx key up w                                 # …WASD movement, charge attacks, 
 bx wheel -120 --in "game-canvas"            # scroll / zoom
 ```
 
-All four log to the action log, synthesize into flows, and are available to
-`bx agent` — pair them with `bx js` to read whatever state the game exposes.
+Pair them with `bx js` to read whatever state the game exposes.
 
 ### Real-time games
 
@@ -215,9 +173,8 @@ bx drive --install "window.__play.override = (r, gi) => { /* seek goal, avoid ha
 Re-running `bx drive` replaces the controller in place, so revising a losing
 controller is one command. Mind the input schema — hooks often accept buttons
 (jump/flap/fire) as well as axes, and buttons may be edge-triggered: if holding
-one has no effect, pulse it every few frames. Runs log to the action log and
-synthesize into flows, which turns "level N still winnable" into a zero-token
-regression test.
+one has no effect, pulse it every few frames. In a flow, `b.drive` turns "level N
+still winnable" into a zero-token regression test.
 
 ## Recording
 
@@ -244,7 +201,7 @@ bx install-skill   # copies skill/SKILL.md to ~/.claude/skills/bx
 
 The skill teaches the loop: open, act, read the answer, look at pixels only when
 the question is visual. Everything rarer has a page of its own: `bx help flows`,
-`games`, `record`, `upload`, `chrome`, `agent` and `setup`. It costs about 1,500
+`games`, `record`, `upload`, `chrome` and `setup`. It costs about 1,500
 tokens, only when triggered, where an MCP server's tool schemas are resident in
 every context regardless of whether the browser is ever touched.
 
@@ -298,9 +255,8 @@ prefix the command with `MSYS_NO_PATHCONV=1`.
 ## Architecture
 
 ```
-  bx CLI ──┐
-  flows ───┼──▶ localhost HTTP ──▶ daemon (one per profile)
-  agent ───┘      POST /cmd            │
+  bx CLI ──┬──▶ localhost HTTP ──▶ daemon (one per profile)
+  flows ───┘      POST /cmd            │
                                        ├─ playwright-core ──▶ real Chrome
                                        │     locators, auto-wait, persistent profile
                                        ├─ distiller ────────▶ els / text / console / net

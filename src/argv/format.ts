@@ -1,5 +1,5 @@
 // Human output for command results, shared by the CLI, the daemon's /argv
-// route and the agent driver. Pure string building: no I/O.
+// route and the flows. Pure string building: no I/O.
 
 import type {
   ActionResult,
@@ -28,7 +28,6 @@ function fileSize(bytes: number): string {
 const ANSWER_HINT = {
   cli: { confirm: "--accept presses OK", prompt: '--answer "<text>" fills it in' },
   flow: { confirm: "{ accept: true } presses OK", prompt: '{ answer: "<text>" } fills it in' },
-  agent: { confirm: "accept:true presses OK", prompt: "accept:true presses OK" },
 };
 
 /** What became of an alert, confirm or prompt, and how to answer it the other way. */
@@ -156,17 +155,7 @@ export function renderTabChange(verb: string, detail: string): (data: TabsResult
 }
 
 export function renderEls(data: ElsResult): string {
-  const rendered = data.rendered.trim();
-  const diff = data.diff;
-  const head =
-    diff === undefined
-      ? undefined
-      : `diff: +${diff.added} ~${diff.changed} −${diff.removed.length}` +
-        (diff.removed.length > 0 ? ` (gone: ${diff.removed.map((r) => `@${r}`).join(" ")})` : "");
-  let body: string;
-  if (rendered.length === 0) body = head === undefined ? "(no interactive elements)" : "(nothing new)";
-  else body = rendered;
-  return head === undefined ? body : `${head}\n${body}`;
+  return data.rendered.trim() || "(no interactive elements)";
 }
 
 /** Console or net entries, and what the listing left out. */

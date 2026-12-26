@@ -35,9 +35,8 @@ export function Replay() {
           <h2 className={`${H2} max-w-[13ch]`}>A path that worked never needs a model again</h2>
           <div className="prose-col mt-8 max-w-[36rem]">
             <p>
-              A flow is a TypeScript file whose steps are the same verbs. Write one by hand, or have{" "}
-              <code>bx agent --save</code> draft it from the actions a run took and the assertions that passed. tsc
-              checks it and git versions it.
+              A flow is a TypeScript file whose steps are the same verbs. Claude writes one from what it just did by
+              hand. tsc checks it and git versions it.
             </p>
             <p>
               Replaying it costs no model tokens. It prints a line per step and exits 1 with the last console errors

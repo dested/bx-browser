@@ -27,48 +27,7 @@ import {
   stopDaemon,
 } from "./client.ts";
 import { splitScript, splitWords } from "./script.ts";
-import type { AgentModel, AgentReport, AgentRunOptions, Cmd, CmdResult } from "./protocol.ts";
-
-// ---------------------------------------------------------------------------
-// argv (CLI-only verbs)
-// ---------------------------------------------------------------------------
-
-function takeMaxTurns(args: string[]): number | undefined {
-  const value = takeOption(args, "--max-turns");
-  if (value === undefined) return undefined;
-  const turns = Number(value);
-  if (!Number.isInteger(turns) || turns <= 0) {
-    throw new CliError(2, "--max-turns takes a positive whole number of turns");
-  }
-  return turns;
-}
-
-function takeBudgetUsd(args: string[]): number | undefined {
-  const value = takeOption(args, "--budget");
-  if (value === undefined) return undefined;
-  const usd = Number(value);
-  if (!Number.isFinite(usd) || usd <= 0) {
-    throw new CliError(2, "--budget takes a positive number of dollars, e.g. --budget 0.25");
-  }
-  return usd;
-}
-
-function takeMaxWallMs(args: string[]): number | undefined {
-  const value = takeOption(args, "--max-wall");
-  if (value === undefined) return undefined;
-  const seconds = Number(value);
-  if (!Number.isInteger(seconds) || seconds <= 0) {
-    throw new CliError(2, "--max-wall takes a positive whole number of seconds");
-  }
-  return seconds * 1000;
-}
-
-function agentModel(model: string | undefined): AgentModel {
-  if (model === undefined || model === "haiku") return "haiku";
-  if (model === "sonnet") return "sonnet";
-  if (model === "opus") return "opus";
-  throw new CliError(2, `unknown model "${model}" — use haiku | sonnet | opus`);
-}
+import type { Cmd, CmdResult } from "./protocol.ts";
 
 // ---------------------------------------------------------------------------
 // output
@@ -110,28 +69,6 @@ const io: VerbIO = {
   readStdin: () => Bun.stdin.text(),
 };
 
-function renderReport(report: AgentReport): string {
-  const lines = [report.status === "pass" ? "✓ PASS" : "✗ FAIL", report.summary];
-  for (const item of report.evidence) lines.push(`  • ${item}`);
-  if (report.savedFlow !== undefined) lines.push(`saved flow → ${shownPath(report.savedFlow)}`);
-  const u = report.usage;
-  // Anything other than a model-authored report is a run that was cut short —
-  // say so on the trailer, not just inside the summary.
-  const ended =
-    report.endedBy === undefined || report.endedBy === "report" ? "" : ` ended=${report.endedBy}`;
-  lines.push(
-    `tier=${report.tier}${report.escalated ? " (escalated)" : ""}${ended} turns=${report.turns} ` +
-      `wall=${(report.wallMs / 1000).toFixed(1)}s tokens=${u.inputTokens}/${u.outputTokens} ` +
-      `(${u.cacheReadTokens} cached)` +
-      // est (pricing.ts on metered tokens) is the number to quote; sdk is the
-      // SDK's own price table, which can lag new models by a wide margin.
-      `${report.estUsd === undefined ? "" : ` est=$${report.estUsd.toFixed(4)}`}` +
-      ` sdk=$${u.costUsd === null ? "n/a" : u.costUsd.toFixed(4)}`,
-  );
-  if (report.transcriptPath !== undefined) lines.push(`  transcript ${shownPath(report.transcriptPath)}`);
-  return lines.join("\n");
-}
-
 // ---------------------------------------------------------------------------
 // commands
 // ---------------------------------------------------------------------------
@@ -143,65 +80,18 @@ async function dispatch(g: Globals, command: string, args: string[]): Promise<nu
       const record = takeFlag(args, "--record");
       const file = args[0];
       if (file === undefined) throw new CliError(2, "usage: bx run <flow.ts> [--record]");
-      // Loaded on demand: the runner pulls in zod and the flow synthesizer,
-      // which no other verb needs on its startup path.
+      // Loaded on demand: no other verb needs the runner on its startup path.
       const { runFlow } = await import("./flows/runner.ts");
       const passed = await runFlow(file, { profile: g.profile, record, headless: g.headless });
       return passed ? 0 : 1;
     }
 
-    case "agent": {
-      const model = agentModel(takeOption(args, "--model"));
-      const save = takeOption(args, "--save");
-      const maxTurns = takeMaxTurns(args);
-      const budgetUsd = takeBudgetUsd(args);
-      const maxWallMs = takeMaxWallMs(args);
-      const verbose = takeFlag(args, "--verbose");
-      const escalateOpus = takeFlag(args, "--opus");
-      const vision = takeFlag(args, "--vision");
-      const startUrl = takeOption(args, "--url");
-      const enterJs = takeOption(args, "--enter");
-      const winExpr = takeOption(args, "--win");
-      if (enterJs !== undefined && startUrl === undefined) {
-        throw new CliError(2, "--enter needs --url (the setup JS needs a loaded page to run in)");
-      }
-      const instruction = args.join(" ").trim();
-      if (instruction.length === 0) {
-        throw new CliError(
-          2,
-          'usage: bx agent "<instruction>" [--model haiku|sonnet|opus] [--opus]' +
-            " [--save <name>] [--max-turns <n>] [--verbose]" +
-            " [--budget <usd>] [--max-wall <s>]" +
-            " [--url <u>] [--enter <js>] [--win <expr>] [--vision]",
-        );
-      }
-      const options: AgentRunOptions = {
-        instruction,
-        profile: g.profile,
-        model,
-        save,
-        maxTurns,
-        verbose,
-        escalateOpus,
-        vision,
-        budgetUsd,
-        maxWallMs,
-        startUrl,
-        enterJs,
-        winExpr,
-        // The heartbeat writes to stdout, which under --json must stay a single
-        // parseable document.
-        heartbeatTurns: g.json ? 0 : undefined,
-      };
-      const { runAgent } = await import("./agent/driver.ts");
-      const report = await runAgent(options);
-      if (g.json) {
-        printJson(io, report);
-      } else {
-        out(io, renderReport(report));
-      }
-      return report.status === "pass" ? 0 : 1;
-    }
+    case "agent":
+      throw new CliError(
+        2,
+        "bx agent is gone (2026-12-26). Drive the page yourself: bx open <url> --until \"<text>\", then click and fill. " +
+          "To keep the steps, write a flow: bx help flows",
+      );
 
     case "install-skill": {
       const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

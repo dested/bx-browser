@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { ActionLog } from "../src/daemon/actionLog.ts";
 
 function fill(log: ActionLog, n: number): void {
-  for (let i = 0; i < n; i++) log.push({ t: i, cmd: "click", text: `clicked ${log.nextIndex}`, cmdJson: "{}" });
+  for (let i = 0; i < n; i++) log.push({ t: i, cmd: "click", text: `clicked ${log.nextIndex}` });
 }
 
 describe("ActionLog", () => {

@@ -102,9 +102,6 @@ interface Origin extends Point {
 /** What an action's perform step reports back to runAction. */
 interface Performed {
   text: string;
-  stableTarget?: string;
-  /** The command carried a password; runAction redacts it from the log. */
-  secret?: boolean;
   /** wait --js: what the expression ended up as, serialized. */
   value?: string;
 }
@@ -662,7 +659,6 @@ const FILLABLE = [
   '[contenteditable=""]',
   '[contenteditable="true"]',
 ].join(", ");
-// synthesize.ts matches this mark to emit a placeholder for redacted fills.
 const REDACTED_MARK = "•••";
 const HAS_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
 /** The version `bx chrome install` left in ~/.bx/extension (BX_EXTENSION_DIR), or null. */
@@ -1430,23 +1426,8 @@ export class Session {
     };
   }
 
-  private appendAction(cmd: Cmd, text: string, stableTarget?: string, tab?: number): void {
-    const machine: Record<string, unknown> = { ...cmd };
-    // Pinning is a concurrency device; synthesized flows replay single-tab.
-    delete machine.tab;
-    const target = machine.target;
-    // Refs are session-local; flows must replay in a fresh session.
-    if (stableTarget && typeof target === "object" && target !== null && "ref" in target) {
-      machine.target = { text: stableTarget };
-    }
-    this.actions.push({
-      t: Date.now() - this.buffers.t0,
-      cmd: cmd.cmd,
-      text,
-      cmdJson: JSON.stringify(machine),
-      stableTarget,
-      tab,
-    });
+  private appendAction(cmd: Cmd, text: string, tab?: number): void {
+    this.actions.push({ t: Date.now() - this.buffers.t0, cmd: cmd.cmd, text, tab });
   }
 
   /**
@@ -1498,12 +1479,7 @@ export class Session {
       requests.stop();
       context.off("page", onPage);
     }
-    const { text, stableTarget, secret } = performed;
-    // The log outlives the command: a password must not reach cmdJson.
-    if (cmd) {
-      const logged = secret === true && cmd.cmd === "fill" ? { ...cmd, value: REDACTED_MARK } : cmd;
-      this.appendAction(logged, text, stableTarget, id);
-    }
+    if (cmd) this.appendAction(cmd, performed.text, id);
     const extras = actionExtras(cmd);
     if (cmd && extras.until !== undefined) {
       // The action already ran (and is logged); this only decides the outcome.
@@ -1711,7 +1687,7 @@ export class Session {
       step("scan");
       els = await scanEls(page);
     }
-    this.appendAction({ cmd: "open", url }, `opened ${url}`, url, this.pageId(page));
+    this.appendAction({ cmd: "open", url }, `opened ${url}`, this.pageId(page));
     const finalUrl = page.url();
     const result: OpenResult = {
       page: this.pageInfo(page),
@@ -1751,14 +1727,14 @@ export class Session {
   async els(cmd: CmdOf<"els">): Promise<ElsResult> {
     const page = await this.pageFor(cmd.tab);
     step("scan");
-    return scanEls(page, { all: cmd.all, from: cmd.from, filter: cmd.filter, diff: cmd.diff, clickables: cmd.clickables });
+    return scanEls(page, { all: cmd.all, from: cmd.from, filter: cmd.filter, clickables: cmd.clickables });
   }
 
   async click(cmd: CmdOf<"click">): Promise<ActionResult> {
     return this.runAction(cmd, cmd.tab, async (page) => {
       const { locator, stable } = await this.resolveTarget(page, cmd.target, cmd.timeoutMs);
       await this.clickOn(page, locator, cmd.timeoutMs ?? BUDGET.DEFAULT_TIMEOUT_MS);
-      return { text: `clicked "${stable}"`, stableTarget: stable };
+      return { text: `clicked "${stable}"` };
     }, this.settleCap(cmd.settle));
   }
 
@@ -1817,7 +1793,7 @@ export class Session {
         throw err;
       }
       const names = report.files.map((f) => `"${f.name}"`).join(", ");
-      return { text: `uploaded ${names} to "${found.stable}"`, stableTarget: found.stable };
+      return { text: `uploaded ${names} to "${found.stable}"` };
     }, this.settleCap(cmd.settle));
     if (report) result.upload = report;
     return result;
@@ -1886,9 +1862,9 @@ export class Session {
       const { locator, type } = await this.fillableField(page, resolved, timeout);
       step("fill");
       await locator.fill(cmd.value, { timeout });
-      const secret = type === "password";
-      const shown = secret ? REDACTED_MARK : cmd.value;
-      return { text: `filled "${stable}" with "${shown}"`, stableTarget: stable, secret };
+      // The log outlives the command: a password must not reach it.
+      const shown = type === "password" ? REDACTED_MARK : cmd.value;
+      return { text: `filled "${stable}" with "${shown}"` };
     }, this.settleCap(cmd.settle));
   }
 
@@ -1957,7 +1933,7 @@ export class Session {
       } else {
         throw { code: "target_not_found", message: `"${stable}" is not a select, combobox or listbox` };
       }
-      return { text: `selected "${cmd.value}" in "${stable}"`, stableTarget: stable };
+      return { text: `selected "${cmd.value}" in "${stable}"` };
     }, this.settleCap(cmd.settle));
   }
 
@@ -2124,11 +2100,10 @@ export class Session {
     const page = await this.pageFor(cmd.tab);
     step("expect");
     const result = await this.evaluateExpect(page, cmd);
-    // Passing assertions are what make a synthesized flow a regression test;
-    // failing ones are exploration noise.
+    // A failing one is exploration noise.
     if (result.pass) {
       const kind = cmd.kind === "notVisible" ? "not-visible" : cmd.kind;
-      this.appendAction(cmd, `expect ${kind} "${cmd.value}"`, undefined, this.pageId(page));
+      this.appendAction(cmd, `expect ${kind} "${cmd.value}"`, this.pageId(page));
     }
     return result;
   }
@@ -2448,9 +2423,9 @@ export class Session {
       // The page replaced a builtin the serializer leans on.
       throw { code: "internal", message: "js: the page returned no serialized result" };
     }
-    // Flows replay every js step (synthesize.ts): it may have set state later steps need.
+    // It may have changed the page, which a recording's transcript should say.
     const shown = cmd.expression.replace(/\s+/g, " ").trim();
-    this.appendAction(cmd, `ran js ${shown.length > 80 ? `${shown.slice(0, 79)}…` : shown}`, undefined, this.pageId(page));
+    this.appendAction(cmd, `ran js ${shown.length > 80 ? `${shown.slice(0, 79)}…` : shown}`, this.pageId(page));
     return { value: out.json, truncated: out.truncated, ...dialogs };
   }
 
@@ -2515,7 +2490,6 @@ export class Session {
     this.appendAction(
       cmd,
       `drove until ${cmd.until.slice(0, 60)} — ${outcome} after ${elapsedMs}ms`,
-      undefined,
       this.pageId(page),
     );
 
@@ -2553,7 +2527,6 @@ export class Session {
       const where = origin.stable === undefined ? "" : ` in "${origin.stable}"`;
       return {
         text: `mouse ${cmd.action} at ${cmd.x},${cmd.y}${where}`,
-        stableTarget: origin.stable,
       };
     }, this.settleCap(cmd.settle, cmd.action === "move"));
   }
@@ -2570,7 +2543,6 @@ export class Session {
       const how = pointer ? " (pointer)" : "";
       return {
         text: `dragged ${cmd.fromX},${cmd.fromY} → ${cmd.toX},${cmd.toY}${where}${how}`,
-        stableTarget: origin.stable,
       };
     }, this.settleCap(cmd.settle));
   }
@@ -2682,12 +2654,12 @@ export class Session {
         step("scroll into view");
         await resolved.locator.scrollIntoViewIfNeeded({ timeout: BUDGET.DEFAULT_TIMEOUT_MS });
         const done = `scrolled "${resolved.stable}" into view`;
-        if (cmd.deltaY === 0) return { text: done, stableTarget: resolved.stable };
+        if (cmd.deltaY === 0) return { text: done };
         // Then wheel over it, so a scrollable element scrolls rather than the page.
         const box = await resolved.locator.boundingBox();
         if (box) await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
         await page.mouse.wheel(0, cmd.deltaY);
-        return { text: `${done}, then wheel ${cmd.deltaY}`, stableTarget: resolved.stable };
+        return { text: `${done}, then wheel ${cmd.deltaY}` };
       }
       if (cmd.x !== undefined || cmd.y !== undefined) {
         const origin = await this.resolveOrigin(page, cmd.in);
@@ -2695,7 +2667,7 @@ export class Session {
         stable = origin.stable;
       }
       await page.mouse.wheel(0, cmd.deltaY);
-      return { text: `wheel ${cmd.deltaY}`, stableTarget: stable };
+      return { text: `wheel ${cmd.deltaY}` };
     }, this.settleCap(cmd.settle));
   }
 
@@ -2737,7 +2709,7 @@ export class Session {
       await this.applyView(page, view);
       if (cmd.tab === undefined) this.view = view;
       const extras = `${view.dpr === 1 ? "" : ` at ${view.dpr}x`}${view.touch ? ", touch" : ""}`;
-      this.appendAction(cmd, `set the viewport to ${width}x${height}${extras}`, undefined, this.pageId(page));
+      this.appendAction(cmd, `set the viewport to ${width}x${height}${extras}`, this.pageId(page));
     }
     step("measure");
     return page.evaluate(() => ({
@@ -2755,7 +2727,7 @@ export class Session {
 
   /**
    * A background tab is created without becoming active and without taking
-   * focus — the operator keeps whatever tab they were on. Every agent opens its
+   * focus — the operator keeps whatever tab they were on. Every flow opens its
    * pinned tab this way; a foreground tab is a human asking for a new tab.
    */
   private async newPage(context: BrowserContext, background: boolean): Promise<Page> {
@@ -2791,7 +2763,6 @@ export class Session {
     this.appendAction(
       cmd,
       cmd.url === undefined ? `opened ${what}` : `opened ${what} at ${cmd.url}`,
-      undefined,
       this.pageId(page),
     );
     // `created` is how a pinning caller learns its tab id without racing
@@ -2807,7 +2778,7 @@ export class Session {
     if (!page) throw { code: "bad_request", message: `no tab at index ${cmd.index}` };
     this.setActive(page);
     if (!this.chrome) await page.bringToFront().catch(() => undefined);
-    this.appendAction(cmd, `selected tab ${cmd.index}`, undefined, this.pageId(page));
+    this.appendAction(cmd, `selected tab ${cmd.index}`, this.pageId(page));
     return this.tabs();
   }
 
@@ -2832,7 +2803,7 @@ export class Session {
         cmd.scope === "others"
           ? `closed ${closed} other tab${closed === 1 ? "" : "s"}`
           : `closed all ${closed} tab${closed === 1 ? "" : "s"}`;
-      this.appendAction(cmd, what, undefined, keep ? this.pageId(keep) : undefined);
+      this.appendAction(cmd, what, keep ? this.pageId(keep) : undefined);
       return this.tabs();
     }
 
@@ -2841,7 +2812,7 @@ export class Session {
     // Closing another tab leaves the active page alone (it is held by
     // identity); closing the active one falls back via the close handler.
     await page.close();
-    this.appendAction(cmd, `closed tab ${closed}`, undefined, this.pageId(page));
+    this.appendAction(cmd, `closed tab ${closed}`, this.pageId(page));
     return this.tabs();
   }
 

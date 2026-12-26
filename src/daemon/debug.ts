@@ -76,7 +76,7 @@ export function summarizeCmd(cmd: Cmd): string {
     case "expect":
       return oneLine(`expect ${cmd.kind} "${cmd.value}"`);
     case "els":
-      return oneLine(`els${cmd.all ? " --all" : ""}${cmd.diff ? " --diff" : ""}${cmd.filter ? ` ${cmd.filter}` : ""}`);
+      return oneLine(`els${cmd.all ? " --all" : ""}${cmd.filter ? ` ${cmd.filter}` : ""}`);
     case "js":
       return oneLine(`js ${cmd.expression}`);
     case "drive":

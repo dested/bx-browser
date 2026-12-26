@@ -2,6 +2,16 @@
 
 Newest first. Append-only; supersede, never delete.
 
+## 2026-12-26 — `bx agent` and `els --diff` are gone
+
+**Why:** 37 agent runs in over six weeks against 10,000 hand-driven turns, a third of them failed. It was 2,200 lines
+that drifted from the verbs each time those changed, and the only code here that could bill an API key. The session that
+wants the page driven is a better driver than Haiku, and bx's answers cost it little. `els --diff` had no use at all.
+Flow synthesis went with it (`agent --save` was its only caller), so the action log keeps sentences, not commands.
+`bx agent` still answers, with what to do instead. Sal, 2026-12-26.
+**Rejected:** keeping it frozen (it broke anyway: no popup answers, no viewport); a `flow save` verb over the action log
+(an agent writes a better flow from what it just did).
+
 ## 2026-12-26 — A headless flow gets its own window; `expect visible` finds what a click finds
 
 **Why:** Chrome throttles a tab behind another one to a frame a second once it has been clicked, so a flow's game ran at

@@ -1,7 +1,7 @@
 {
   "name": "bx-browser",
   "version": "0.1.0",
-  "description": "Purpose-built browser automation for Claude Code: token-budgeted observation, deterministic replayable flows, cheap-model driving.",
+  "description": "Purpose-built browser automation for Claude Code: token-budgeted observation, deterministic replayable flows.",
   "type": "module",
   "license": "MIT",
   "homepage": "https://bx.dested.com",
@@ -27,7 +27,6 @@
   },
   "trustedDependencies": ["video-to-prompt"],
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.296",
     "playwright-core": "^1.62.1",
     "video-to-prompt": "github:dested/video-to-prompt",
     "ws": "^8.23.1",

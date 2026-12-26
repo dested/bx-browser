@@ -393,11 +393,10 @@ export async function runVerb(g: Globals, command: string, args: string[], io: V
 
     case "els": {
       const all = takeFlag(args, "--all");
-      const diff = takeFlag(args, "--diff");
       const clickables = takeFlag(args, "--clickables");
       const filter = takeOption(args, "--filter");
       const from = takeFrom(args);
-      return send<ElsResult>(io, g, { cmd: "els", all, from, filter, diff, clickables }, renderEls);
+      return send<ElsResult>(io, g, { cmd: "els", all, from, filter, clickables }, renderEls);
     }
 
     case "click": {

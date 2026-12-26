@@ -1,6 +1,5 @@
-// The daemon's action log: recording transcripts, flow synthesis and agent
-// evidence all read it. It used to grow for the daemon's whole life; now it
-// keeps the newest ACTION_LOG_CAP entries. Readers hold absolute indexes
+// The daemon's action log, which a recording's transcript is made of. It keeps
+// the newest ACTION_LOG_CAP entries. Readers hold absolute indexes
 // (`nextIndex`, `ActionLogEntry.index`), so trimming moves a base instead of
 // renumbering, and an index from before a trim still reads what's left.
 //
@@ -41,7 +40,7 @@ export class ActionLog {
 
   get chars(): number {
     let n = 0;
-    for (const a of this.entries) n += a.text.length + a.cmdJson.length + (a.stableTarget?.length ?? 0);
+    for (const a of this.entries) n += a.text.length;
     return n;
   }
 

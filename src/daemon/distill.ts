@@ -827,27 +827,20 @@ function fit(els: El[], budget: number): { kept: El[]; text: string } {
 
 const MORE_LINE_RESERVE = 64;
 
-export interface ElsDiff {
-  added: number;
-  removed: number[];
-  changed: number;
-}
-
 /**
  * Budgets `els` (already ordered and filtered in-page) into the rendered list.
- * `total` is how many elements the listing could have shown; with a diff, the
- * list holds only added + changed and a summary line closes it. `all` lists
- * every element, a page at a time, from element number `from`.
+ * `total` is how many elements the listing could have shown. `all` lists every
+ * element, a page at a time, from element number `from`.
  */
 export function renderList(
   els: El[],
   total: number,
-  opts: { all?: boolean; from?: number; diff?: ElsDiff },
+  opts: { all?: boolean; from?: number },
 ): Omit<ElsResult, "generation"> {
-  const paged = opts.all === true && opts.diff === undefined;
+  const paged = opts.all === true;
   const from = paged ? Math.min(opts.from ?? 0, els.length) : 0;
-  const capped = opts.all || opts.diff ? els.slice(from) : els.slice(0, BUDGET.ELS_MAX_ELEMENTS);
-  const budget = (paged ? BUDGET.ELS_ALL_MAX_CHARS : BUDGET.ELS_MAX_CHARS) - (opts.diff ? MORE_LINE_RESERVE : 0);
+  const capped = paged ? els.slice(from) : els.slice(0, BUDGET.ELS_MAX_ELEMENTS);
+  const budget = paged ? BUDGET.ELS_ALL_MAX_CHARS : BUDGET.ELS_MAX_CHARS;
   let { kept, text } = fit(capped, budget);
   const known = Math.max(total, els.length);
   let truncated = from + kept.length < known;
@@ -862,17 +855,7 @@ export function renderList(
     lines.push(`(+${known - from - kept.length} more: ${hint}, or --filter <text>)`);
   }
   if (from > 0 && kept.length === 0) lines.push(`(nothing from ${opts.from ?? 0} on: ${known} in all)`);
-  if (opts.diff) {
-    const { added, removed, changed } = opts.diff;
-    if (added === 0 && changed === 0 && removed.length === 0) {
-      lines.push("(no changes since the last scan)");
-    } else {
-      const gone = removed.length === 0 ? "" : `, removed ${removed.slice(0, 12).join(" ")}${removed.length > 12 ? " …" : ""}`;
-      lines.push(`(diff: ${added} added, ${changed} changed, ${removed.length} removed${gone})`);
-    }
-  }
   const result: Omit<ElsResult, "generation"> = { els: kept, total: known, truncated, rendered: lines.join("\n") };
   if (from > 0) result.from = from;
-  if (opts.diff) result.diff = opts.diff;
   return result;
 }

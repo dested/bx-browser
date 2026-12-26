@@ -143,8 +143,8 @@ export const BUDGET = {
 // creation, never reused). A command carrying `tab` acts on that page
 // regardless of which tab is active; without it, the active tab is used —
 // the human CLI never sets it. This is the concurrency contract: each
-// concurrent driver (e.g. every `bx agent` run) works in its own pinned tab,
-// so parallel agents cannot yank pages out from under each other. A pinned
+// concurrent driver (e.g. every `bx run` flow) works in its own pinned tab,
+// so parallel flows cannot yank pages out from under each other. A pinned
 // command whose tab has been closed fails with code "no_page".
 const tabPin = { tab: z.number().int().nonnegative().optional() };
 
@@ -185,7 +185,6 @@ export const CmdSchema = z.discriminatedUnion("cmd", [
     all: z.boolean().optional(), // every element, ELS_ALL_MAX_CHARS at a time
     from: z.number().int().nonnegative().optional(), // with all: skip this many first
     filter: z.string().optional(),
-    diff: z.boolean().optional(), // only what changed since this tab's last scan (ElsResult.diff)
     clickables: z.boolean().optional(), // also list cursor:pointer elements with no role
     ...tabPin,
   }),
@@ -309,7 +308,7 @@ export const CmdSchema = z.discriminatedUnion("cmd", [
   // Coordinate interaction (canvas/games/non-semantic UIs). x/y are CSS
   // pixels. With `in`, coordinates are relative to that element's top-left
   // (resolution-independent for a fixed-size canvas); without it, viewport
-  // coordinates. All log to the action log and synthesize into flows.
+  // coordinates. All log to the action log.
   z.object({
     cmd: z.literal("mouse"),
     action: z.enum(["click", "dblclick", "move", "down", "up"]),
@@ -367,8 +366,8 @@ export const CmdSchema = z.discriminatedUnion("cmd", [
   }),
   z.object({ cmd: z.literal("tabs") }),
   // background: create without stealing the active tab or focus — the pin
-  // path for agents; a human's unpinned commands must never be redirected
-  // into a tab an agent just made.
+  // path for flows; a human's unpinned commands must never be redirected
+  // into a tab a flow just made.
   z.object({ cmd: z.literal("tabNew"), url: z.string().optional(), background: z.boolean().optional() }),
   z.object({ cmd: z.literal("tabSelect"), index: z.number().int().nonnegative() }),
   // scope omitted: close the pinned/active tab (the original behavior).
@@ -474,9 +473,6 @@ export interface ElsResult {
   from?: number; // els --all --from: how many were skipped before els[0]
   truncated: boolean;
   rendered: string; // preformatted lines: `[3] button "Save changes"` — print as-is
-  // els --diff: changes since this tab's previous scan (els/rendered then hold
-  // only added + changed). Absent on a full scan.
-  diff?: { added: number; removed: number[]; changed: number };
 }
 
 // What an action changed, measured across the action and its settle.
@@ -653,12 +649,8 @@ export interface StatusResult {
 
 // Action log: appended for every state-changing command (open, click, fill,
 // press, select, upload, mouse, drag, key, wheel, drive, back, reload, viewport, tabNew,
-// tabSelect, tabClose, js — flows replay js steps, which may set state) and for every
-// PASSING expect (failing expects are exploration noise and are not logged).
-// Used for flow synthesis and as the recording "transcript" — passing expects
-// are what turn a synthesized flow into a regression test instead of a list
-// of opens. The `tab` pin field is stripped from cmdJson before logging:
-// synthesized flows replay single-tab in a fresh session.
+// tabSelect, tabClose, js) and for every PASSING expect (a failing one is
+// exploration noise). A recording's transcript is made of these.
 export interface ActionLogEntry {
   index: number;
   t: number; // ms since daemon start
@@ -667,105 +659,11 @@ export interface ActionLogEntry {
   // `filled "Email" with "me@x.com"`, `opened https://…`. Redact fill values
   // for inputs whose type=password: `filled "Password" with "•••"`.
   text: string;
-  // Machine form for flow synthesis: the original Cmd minus volatile bits.
-  cmdJson: string;
-  // Replay-stable target recorded at resolution time: the element's testid if
-  // present, else its accessible name, else the original selector. Refs never
-  // appear here — synthesized flows must survive a fresh session.
-  stableTarget?: string;
-  // Stable page id the command acted on. This is what lets a concurrent
-  // consumer (an agent run's fail-report evidence, its flow synthesis) keep
-  // only its own tab's actions out of the shared log. Absent only for
-  // commands with no page (e.g. tabSelect before any page exists).
+  // Stable page id the command acted on. Absent only for commands with no page
+  // (e.g. tabSelect before any page exists).
   tab?: number;
 }
 export interface ActionLogResult { entries: ActionLogEntry[]; nextIndex: number }
-
-// ---------------------------------------------------------------------------
-// Agent driver (src/agent/driver.ts) public surface — used by the CLI.
-// ---------------------------------------------------------------------------
-
-export type AgentModel = "haiku" | "sonnet" | "opus";
-
-export interface AgentRunOptions {
-  instruction: string;
-  profile: string;
-  model: AgentModel; // starting tier; may escalate haiku → sonnet once
-  save?: string; // flow name: synthesize flows/<save>.flow.ts on success
-  /** per-attempt turn budget; default 40. CLI: --max-turns. */
-  maxTurns?: number;
-  /** stream each tool call/result to stderr as it happens. CLI: --verbose. */
-  verbose?: boolean;
-  /** allow a FINAL escalation sonnet → Opus 5.6. Opt-in only (CLI: --opus);
-   * for complex flows — ~2× Sonnet cost. Never escalates past the tier the
-   * user started at: --model opus runs Opus directly with no chain. */
-  escalateOpus?: boolean;
-  /** bx_snap returns the screenshot itself (JPEG q70, ≤1024 wide, optional
-   * element crop) instead of a path. Off by default: images cost tokens.
-   * For canvas/game pages where the DOM has nothing to read. CLI: --vision. */
-  vision?: boolean;
-  /** estimated-spend ceiling in USD across ALL rungs; the run aborts mid-rung
-   * when the estimate crosses it and still emits a synthesized fail report.
-   * Estimate = per-tier token pricing, cache reads at their own per-tier rate.
-   * CLI: --budget <usd>. */
-  budgetUsd?: number;
-  /** wall-clock ceiling in ms across all rungs; same abort semantics.
-   * CLI: --max-wall <s>. */
-  maxWallMs?: number;
-  /** stall detection: when the last `stallWindow` tool calls contain ≤3
-   * distinct (tool, input) pairs, the rung ends early (escalation can then
-   * fire without burning the full turn budget). Default window 8; 0 disables.
-   * Not a CLI flag — a tuning knob. */
-  stallWindow?: number;
-  /** print a one-line heartbeat (turn · est cost · last action) to stdout
-   * every N turns even without --verbose. Default 10; 0 disables. */
-  heartbeatTurns?: number;
-  /** open the run's pinned tab here before the model's first turn instead of
-   * about:blank. Required by --enter (the setup JS needs a loaded page).
-   * CLI: --url. */
-  startUrl?: string;
-  /** entry recipe: JS statements evaluated in the pinned tab BEFORE the model's
-   * first turn (and re-run on each escalation rung's fresh tab — in-page state
-   * does not survive a new tab). Kills the entry-discovery cost sink: e.g.
-   * "window.__studio.getState().openProject('id'); window.__studio.getState().setPlaying(true)".
-   * Requires startUrl. CLI: --enter <js>. */
-  enterJs?: string;
-  /** success predicate: JS expression that is truthy exactly when the task is
-   * done. Handed to the model to poll via bx_js, AND verified by the driver
-   * when the model reports pass — a pass whose predicate evaluates falsy is
-   * flipped to fail. CLI: --win <js-expr>. */
-  winExpr?: string;
-}
-
-export interface AgentUsage {
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadTokens: number;
-  costUsd: number | null; // the SDK's own figure (its bundled price table), else null
-}
-
-export interface AgentReport {
-  status: "pass" | "fail";
-  summary: string; // one paragraph, model-authored
-  evidence: string[]; // e.g. "expect text 'Saved' passed", snap paths
-  tier: AgentModel; // tier that produced the final result
-  escalated: boolean;
-  turns: number;
-  wallMs: number;
-  usage: AgentUsage; // summed across tiers
-  savedFlow?: string; // path of synthesized flow file
-  /** full turn-by-turn transcript, always written: ~/.bx/agent-runs/<ts>.jsonl */
-  transcriptPath?: string;
-  /** how the final rung ended. "report" is the only healthy value. */
-  endedBy?: "report" | "turns" | "stall" | "budget" | "wall" | "error";
-  /** the cost estimate the budget cap runs on: src/agent/pricing.ts applied to
-   * each rung's metered token totals (rebased at every rung boundary). The
-   * number to quote. `usage.costUsd` is the SDK's own figure from its bundled
-   * price table, which can predate the pinned models (0.3.221 bills Haiku 5.5
-   * at $5/$25). On aborted runs estUsd also includes the aborted rung's spend,
-   * which `usage.costUsd` structurally cannot (its result never arrives). */
-  estUsd?: number;
-}
 
 // ---------------------------------------------------------------------------
 // HTTP surface
@@ -807,7 +705,7 @@ export const ClientTagSchema = z.object({
   session: z.string().optional(), // the caller's CLAUDE_CODE_SESSION_ID
   cwd: z.string().optional(),
   pid: z.number().int().optional(),
-  via: z.string().optional(), // the bx verb that sent it: "click", "agent", "run"…
+  via: z.string().optional(), // the bx verb that sent it: "click", "run"…
 });
 export type ClientTag = z.infer<typeof ClientTagSchema>;
 

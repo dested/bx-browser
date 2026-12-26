@@ -1,12 +1,10 @@
 // bx benchmark harness.
 //
-//   bun src/bench/bench.ts [--profile bxbench] [--headed] [--agent]
-//   bun src/bench/bench.ts --agent-suite …   (the agent bench: see agentSuite.ts)
+//   bun src/bench/bench.ts [--profile bxbench] [--headed]
 //
 // Measures the numbers that justify bx over a screenshot-loop extension: cold
 // start, per-verb latency, the token cost of an observation, and deterministic
-// flow replay. The agent section spends real subscription tokens, so it only
-// runs behind --agent. Results land in bench-results.json at the repo root.
+// flow replay. Results land in bench-results.json at the repo root.
 
 import * as os from "node:os";
 import * as path from "node:path";
@@ -15,8 +13,6 @@ import { cmd, ensureDaemon, stopDaemon } from "../client.ts";
 import { FlowContext } from "../flows/api.ts";
 import type {
   ActionResult,
-  AgentReport,
-  AgentUsage,
   CmdResult,
   ElsResult,
   ExpectResult,
@@ -33,15 +29,6 @@ import type {
 interface VerbStat {
   median: number;
   p95: number;
-}
-
-interface AgentSection {
-  status: AgentReport["status"];
-  tier: AgentReport["tier"];
-  escalated: boolean;
-  turns: number;
-  wallMs: number;
-  usage: AgentUsage;
 }
 
 interface BenchResults {
@@ -64,7 +51,6 @@ interface BenchResults {
     snap: { bytes: number; width: number; height: number; estImageTokens: number };
   };
   flowReplay: { medianMs: number; steps: number };
-  agent: AgentSection | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -80,7 +66,6 @@ function argValue(name: string): string | undefined {
 
 const profile = argValue("profile") ?? "bxbench";
 const headless = !argv.includes("--headed");
-const withAgent = argv.includes("--agent");
 
 const EMAIL = "demo@taskbox.test";
 const PASSWORD = "hunter2";
@@ -257,23 +242,6 @@ async function measureFlowReplay(fixtureBase: string): Promise<BenchResults["flo
   return { medianMs: stat(durations).median, steps: stepCount };
 }
 
-async function measureAgent(fixtureBase: string): Promise<AgentSection> {
-  const { runAgent } = await import("../agent/driver.ts");
-  const report = await runAgent({
-    instruction: `Open ${fixtureBase} then go to Settings, turn on dark mode, and verify the page says "Dark mode on".`,
-    profile,
-    model: "haiku",
-  });
-  return {
-    status: report.status,
-    tier: report.tier,
-    escalated: report.escalated,
-    turns: report.turns,
-    wallMs: round(report.wallMs),
-    usage: report.usage,
-  };
-}
-
 // ---------------------------------------------------------------------------
 // Reporting
 // ---------------------------------------------------------------------------
@@ -309,25 +277,13 @@ function printReport(r: BenchResults): void {
   lines.push("flow replay (0 model tokens)");
   lines.push(row("median wall", `${r.flowReplay.medianMs} ms`, `${r.flowReplay.steps} steps`));
   lines.push("");
-  if (r.agent) {
-    lines.push("agent (subscription tokens)");
-    lines.push(row("status", r.agent.status, `${r.agent.tier}${r.agent.escalated ? " (escalated)" : ""}`));
-    lines.push(row("turns", String(r.agent.turns), `${r.agent.wallMs} ms`));
-    lines.push(
-      row("tokens", String(r.agent.usage.inputTokens + r.agent.usage.outputTokens), `in ${r.agent.usage.inputTokens} / out ${r.agent.usage.outputTokens} / cache ${r.agent.usage.cacheReadTokens}`),
-    );
-    if (r.agent.usage.costUsd !== null) lines.push(row("cost", `$${r.agent.usage.costUsd.toFixed(4)}`));
-  } else {
-    lines.push("agent                     skipped (pass --agent to measure)");
-  }
-  lines.push("");
   console.log(lines.join("\n"));
 }
 
 // ---------------------------------------------------------------------------
 
 async function main(): Promise<void> {
-  console.log(`bx bench — profile=${profile} headless=${headless} agent=${withAgent}`);
+  console.log(`bx bench — profile=${profile} headless=${headless}`);
 
   // Guaranteed cold start: no daemon, no browser, nothing warm.
   await stopDaemon(profile);
@@ -352,9 +308,6 @@ async function main(): Promise<void> {
     const flowReplay = await measureFlowReplay(fixtureBase);
     console.log("flow replay sampled");
 
-    const agent = withAgent ? await measureAgent(fixtureBase) : null;
-    if (agent) console.log(`agent run: ${agent.status} (${agent.tier})`);
-
     const results: BenchResults = {
       date: new Date().toISOString(),
       machine: { platform: process.platform, cpus: os.cpus().length, bun: Bun.version },
@@ -362,7 +315,6 @@ async function main(): Promise<void> {
       verbs,
       observation,
       flowReplay,
-      agent,
     };
 
     const outPath = path.resolve(import.meta.dir, "../..", "bench-results.json");
@@ -374,11 +326,7 @@ async function main(): Promise<void> {
   }
 }
 
-const entry = argv.includes("--agent-suite")
-  ? import("./agentSuite.ts").then((m) => m.runAgentSuite(argv))
-  : main();
-
-entry.catch((err: unknown) => {
+main().catch((err: unknown) => {
   console.error(`bench failed: ${err instanceof Error ? err.message : String(err)}`);
   process.exitCode = 1;
 });

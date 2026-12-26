@@ -1,5 +1,5 @@
 // Target strings → Target. Shared by the CLI, the daemon's /argv route, flows
-// and the agent tools.
+// and the flows.
 
 import type { Target } from "../protocol.ts";
 import { CliError } from "./errors.ts";

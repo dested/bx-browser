@@ -1,7 +1,7 @@
 // Daemon client: locates (or starts) the per-profile daemon and speaks the
 // protocol over localhost HTTP. Bun-side only; argv parsing and output
 // formatting live in src/argv/ (shared with the daemon's /argv route) and are
-// re-exported here for the flows and agent modules.
+// re-exported here for the flows.
 
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -294,7 +294,7 @@ export function listProfiles(): { name: string; running: boolean }[] {
 
 let clientVia: string | undefined;
 
-/** The bx verb this process is running ("click", "agent", "run"…), for the daemon's client tag. */
+/** The bx verb this process is running ("click", "run"…), for the daemon's client tag. */
 export function setClientVia(verb: string): void {
   clientVia = verb;
 }

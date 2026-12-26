@@ -6,7 +6,7 @@
 import type { FrameLocator, Locator, Page } from "playwright-core";
 import { z } from "zod";
 import { BUDGET, type BxError, type El, type ElsResult, type Target } from "../protocol.ts";
-import { bxPage, renderList, type ElsDiff, type MatchSpec, type PageOp, type PageOut, type ResolveOut } from "./distill.ts";
+import { bxPage, renderList, type MatchSpec, type PageOp, type PageOut, type ResolveOut } from "./distill.ts";
 
 // The page answers with a JSON string: Playwright's structured serialization
 // of a 6,000-element result costs ~160 ms, JSON.parse a few.
@@ -43,8 +43,6 @@ export interface PageRefState {
   nextRef: number;
   /** Scans so far; reported as ElsResult.generation. */
   scans: number;
-  /** ref → role/name/state signature of what the caller has been shown (els --diff). */
-  seen: Map<number, string> | null;
 }
 
 const states = new WeakMap<Page, PageRefState>();
@@ -52,7 +50,7 @@ const states = new WeakMap<Page, PageRefState>();
 export function pageRefs(page: Page): PageRefState {
   const known = states.get(page);
   if (known) return known;
-  const fresh: PageRefState = { nextRef: 1, scans: 0, seen: null };
+  const fresh: PageRefState = { nextRef: 1, scans: 0 };
   states.set(page, fresh);
   return fresh;
 }
@@ -244,70 +242,32 @@ export async function nearMatches(page: Page, text: string): Promise<El[]> {
   }
 }
 
-function signature(el: El): string {
-  return `${el.role}\u0000${el.name}\u0000${el.state.join(",")}\u0000${el.value ?? ""}`;
-}
-
 export interface ScanOptions {
   all?: boolean;
   /** Skip this many elements first; implies all. */
   from?: number;
   filter?: string;
-  diff?: boolean;
   clickables?: boolean;
 }
 
 /**
  * `els`: one in-page pass over the document, open shadow roots and same-origin
  * iframes. An open dialog lists first and hides the page behind it; then the
- * viewport top to bottom, then the rest. With `diff`, only what was added or
- * changed since this tab's last listing, plus the refs that went away.
+ * viewport top to bottom, then the rest.
  */
 export async function scanEls(page: Page, opts: ScanOptions = {}): Promise<ElsResult> {
   const state = pageRefs(page);
-  const diff = opts.diff === true;
   const all = opts.all === true || opts.from !== undefined;
   const filter = (opts.filter ?? "").toLowerCase();
   const out = await run(page, {
     op: "scan",
     nextRef: state.nextRef,
-    // A diff needs the whole page to know what went away.
-    limit: all || diff ? 0 : BUDGET.ELS_MAX_ELEMENTS,
-    filter: diff ? "" : filter,
+    limit: all ? 0 : BUDGET.ELS_MAX_ELEMENTS,
+    filter,
     clickables: opts.clickables === true,
   });
   if (out.kind !== "scan") throw new Error("bxPage answered a scan with a resolve");
   state.scans++;
 
-  if (!diff) {
-    const rendered = renderList(out.els, out.total, { all, from: opts.from });
-    // A later page adds to what the caller has seen; a fresh listing replaces it.
-    const before = rendered.from === undefined ? [] : [...(state.seen ?? [])];
-    state.seen = new Map([...before, ...rendered.els.map((el): [number, string] => [el.ref, signature(el)])]);
-    return { generation: state.scans, ...rendered };
-  }
-
-  const prev = state.seen ?? new Map<number, string>();
-  const current = new Set(out.els.map((el) => el.ref));
-  const removed = [...prev.keys()].filter((ref) => !current.has(ref));
-  let added = 0;
-  let changed = 0;
-  const shown: El[] = [];
-  for (const el of out.els) {
-    const before = prev.get(el.ref);
-    if (before === signature(el)) continue;
-    if (filter && !`${el.name} ${el.testid ?? ""} ${el.id ?? ""} ${el.role}`.toLowerCase().includes(filter)) continue;
-    if (before === undefined) added++;
-    else changed++;
-    shown.push(el);
-  }
-  const summary: ElsDiff = { added, removed, changed };
-  const rendered = renderList(shown, shown.length, { all, diff: summary });
-  // What the caller has now seen: everything still present it saw before, plus
-  // what this listing showed (unshown changes stay pending for the next diff).
-  const seen = new Map<number, string>();
-  for (const [ref, sig] of prev) if (current.has(ref)) seen.set(ref, sig);
-  for (const el of rendered.els) seen.set(el.ref, signature(el));
-  state.seen = seen;
-  return { generation: state.scans, ...rendered };
+  return { generation: state.scans, ...renderList(out.els, out.total, { all, from: opts.from }) };
 }

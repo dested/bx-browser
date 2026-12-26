@@ -169,10 +169,6 @@ const SCENARIOS: Record<string, Scenario> = {
     assert.equal(byName(els, "Monthly").value, undefined); // its name says it already
     assert.doesNotMatch(rendered, /hunter2|4242/);
     assert.match(rendered, /combobox "Size" = "Medium"/);
-    // A value typed since the last scan is a change.
-    await page.fill("input >> nth=0", "you@x.test");
-    const diff = await scanEls(page, { diff: true });
-    assert.deepEqual(diff.els.map((e) => [e.name, e.value]), [["Email", "you@x.test"]]);
   },
 
   "els: buttons that read the same say which row or card they are in": async (newPage) => {
@@ -208,9 +204,6 @@ const SCENARIOS: Record<string, Scenario> = {
     }
     assert.equal(names.size, 700);
     assert.ok(pages > 1);
-    // Having seen every page, nothing is new.
-    const diff = await scanEls(page, { diff: true });
-    assert.equal(diff.els.length, 0);
     assert.match((await scanEls(page, { from: 9999 })).rendered, /nothing from 9999 on: 700 in all/);
   },
 
@@ -319,28 +312,6 @@ const SCENARIOS: Record<string, Scenario> = {
     const after = await scanEls(page);
     assert.ok(byName(after.els, "Gamma").ref > Math.max(...first.els.map((e) => e.ref)));
     assert.equal((await failure(page, { ref: 999 })).code, "target_not_found");
-  },
-
-  "C3: els --diff lists only what changed": async (newPage) => {
-    const page = await newPage(
-      `<button id="a">Alpha</button><button id="b">Beta</button><input type="checkbox" aria-label="Agree">`,
-    );
-    const full = await scanEls(page);
-    assert.equal(full.diff, undefined);
-    await page.evaluate(() => {
-      document.getElementById("b")?.remove();
-      const c = document.createElement("button");
-      c.textContent = "Gamma";
-      document.body.append(c);
-      const box = document.querySelector("input");
-      if (box) box.checked = true;
-    });
-    const diff = await scanEls(page, { diff: true });
-    assert.deepEqual(diff.diff, { added: 1, removed: [byName(full.els, "Beta").ref], changed: 1 });
-    assert.deepEqual(diff.els.map((e) => e.name).sort(), ["Agree", "Gamma"]);
-    const quiet = await scanEls(page, { diff: true });
-    assert.deepEqual(quiet.diff, { added: 0, removed: [], changed: 0 });
-    assert.equal(quiet.rendered, "(no changes since the last scan)");
   },
 
   "C8: a shadow-DOM button is listed and clickable by ref and text": async (newPage) => {

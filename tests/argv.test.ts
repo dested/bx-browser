@@ -473,7 +473,6 @@ describe.if(PARITY_PROFILE !== undefined)("parity: bx.exe vs bun src/cli.ts", ()
     { name: "viewport read", argv: ["viewport"], readOnly: true },
     { name: "text --from", argv: ["text", "--from", "5"], readOnly: true },
     { name: "console --all --page", argv: ["console", "--all", "--page"], readOnly: true },
-    { name: "els --diff", argv: ["els", "--diff"], setup: [["els"]] },
     { name: "click: login error", argv: ["click", "Sign in"] },
     { name: "click: navigates", argv: ["click", "Sign in", "--then", "els"], setup: login.slice(0, 2) },
     { name: "fill", argv: ["fill", "Email", "demo@taskbox.test"] },

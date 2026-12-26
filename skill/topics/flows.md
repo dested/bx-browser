@@ -35,4 +35,3 @@ every 100 ms and gives up after 5 s unless you say otherwise.
 A flow has its own tab and closes it. Headless, the tab draws at full speed
 whatever else is open; in a visible browser it sits behind the open tab, where
 Chrome draws once a second. --record films the run (bx help record).
-`bx agent "<task>" --save <name>` writes a flow from what the agent did.

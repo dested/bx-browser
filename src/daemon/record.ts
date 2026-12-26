@@ -880,7 +880,6 @@ export function recordMark(session: Session, text: string): RecordStatusResult {
     t: at - session.logTimeOrigin,
     cmd: "recordMark",
     text,
-    cmdJson: JSON.stringify({ cmd: "recordMark", text }),
     tab: current.tab,
   });
   return recordStatus();

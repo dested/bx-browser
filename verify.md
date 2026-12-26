@@ -18,9 +18,6 @@
 - **[cheap] bx in WSL:** `bun run build:frontdoor` in WSL, then `BX_WSL_LIVE=<p> bun test tests/wsl.test.ts`.
 - **[medium] Bench:** `bun run bench` — writes bench-results.json; compare
   cold start (~0.7s) and els economics against the committed baseline.
-- **[heavy — ask first] Agent bench:** `bun run bench -- --agent` (or
-  `bun src/bench/bench.ts --agent`) — spends real subscription tokens on a
-  live Haiku run (~30k tokens).
 - **[medium] Recording e2e:** on your own `--profile <p> --headless`:
   `bx open <fixture>/#/login`, type into email, `bx tab new <fixture>`, `bx tab 0`;
   then `bx record start t1` (answers in ~150 ms wall, "first frame in N ms"),

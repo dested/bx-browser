@@ -36,7 +36,7 @@ dialog, `dom +14 −7`, the focus, a new tab. Read that before you run anything 
 
 | Question | Command |
 | --- | --- |
-| What can I click, and what do the fields hold? | `bx els` (`--filter <word>`, `--all`, `--diff`) |
+| What can I click, and what do the fields hold? | `bx els` (`--filter <word>`, `--all`) |
 | What does it say? | `bx text`, `bx text "#invoice"` (`--md` for tables and links) |
 | Is it right? | `bx expect text\|url\|visible\|not-visible <value>` |
 | What does the app think? | `bx js "store.getState().cart.length"` |
@@ -109,5 +109,4 @@ logins included; `bx profiles keep <name>` prevents it.
 | `record` | a video of a tab, with a transcript and a report |
 | `upload` | files into a file input or chooser |
 | `chrome` | the user's own signed-in Chrome, **only when they ask for it** in this conversation |
-| `agent` | handing a whole task to a cheaper model |
 | `setup` | GPU choice, sound, Chrome switches, old profiles, WSL and Windows |

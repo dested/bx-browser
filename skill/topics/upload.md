@@ -15,7 +15,6 @@ the app's own sign that the upload finished: --until "<text>".
   - A missing file exits 1 (file_not_found) before the page is touched.
   - If the button opens a menu or a dialog, bx click it first, then upload to
     'input[type=file]'.
-  - bx agent can't upload.
   - With --chrome it needs the extension's "Allow access to file URLs" switch.
     If that is off the command exits 3 and says so. Only the user can turn it
     on. After that they lend the window again.

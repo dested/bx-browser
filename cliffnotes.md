@@ -4,17 +4,17 @@ Last updated: 2026-12-25
 
 Purpose-built browser automation for Claude Code. A per-profile **daemon**
 (runs under **Node** — not Bun; see decisions.md) holds one real Chrome via
-playwright-core persistent contexts; the **CLI/flows/agent** (run under Bun)
+playwright-core persistent contexts; the **CLI and flows** (run under Bun)
 talk to it over localhost HTTP. Everything is token-budgeted at the source.
 
 ## Directory tree
 
 ```
 src/
-  protocol.ts        THE contract: Cmd union, results, budgets, targets, agent types
+  protocol.ts        THE contract: Cmd union, results, budgets, targets
   constants.ts       dirs, headers, DEFAULT_DEADLINE_MS — zod-free so the CLI imports it cheaply
   cli.ts             bx entry: process concerns only (stdin, batch loop, timing) + the
-                     CLI-only verbs (run agent install-skill doctor gc profiles stop help)
+                     CLI-only verbs (run install-skill doctor gc profiles stop help)
   client.ts          daemon discovery/spawn (node, detached), cmd<T>() fast path;
                      re-exports parseTarget/formatAction/CliError from src/argv
   script.ts          batch splitting: splitScript / splitWords (shell-style quoting)
@@ -44,7 +44,7 @@ src/
     input.ts         did the page get the click or key? performance.eventCounts before and after, resend, then error
     hideWindows.ts   forces windowsHide on every child_process.spawn (imported first; stops ffmpeg console windows)
     upload.ts        bx upload: file checks, finding the (hidden) file input behind a target, what it received
-    distill.ts       els in-page scan: shadow DOM, same-origin iframes, modals, --diff, --clickables
+    distill.ts       els in-page scan: shadow DOM, same-origin iframes, modals, --clickables
     observe.ts       console/net circular buffers tagged by tab, net ids + netBody, per-action error marks
     osPassword.ts    pre-launch seed of Chrome's OS blank-password cache (stops failed Windows logons)
     gpu.ts           --gpu: DXGI adapter lookup (PowerShell) → --use-adapter-luid, per launch
@@ -61,22 +61,14 @@ src/
   flows/
     api.ts           flow() + FlowContext (what "bx/flow" resolves to)
     runner.ts        bx run: import flow file, per-step log, PASS/FAIL
-    synthesize.ts    action log → flow file (replay-stable targets, no refs)
-  agent/
-    tools.ts         bx verbs as Agent SDK MCP tools (text in, text out)
-    driver.ts        runAgent: haiku→sonnet(→opus opt-in) ladder, escalates only on a
-                     fail report or stall; governance (--budget/--max-wall/stall), --vision
-    pricing.ts       model ids + dated price table (est=$); the SDK's own table lags
-  bench/bench.ts     bun run bench [--agent | --agent-suite] → bench-results.json
-  bench/agentSuite.ts  12 hidden-checked agent tasks → bench-agent-results.json
-  bench/pages/       bench-only pages (modal, select, popup, filter, scroll, help)
+  bench/bench.ts     bun run bench → bench-results.json
 extension/           the bx Chrome extension (MV3): manifest.json (key pins the id), src/background.ts
                      (lend/take back, chrome.debugger, CDP forwarding, judge() = what the button says; own
                      tsconfig), src/board.ts + boardWire.ts (the line to Sal Widgets' bx panel), icons/
 fixtures/app/        "TaskBox" test app served by the daemon at /fixture; upload.html (?case=hidden|button|label|late|two)
 flows/examples/      canonical user-facing flow examples
 skill/SKILL.md       the Claude Code skill (installed via `bx install-skill`): the everyday loop only
-skill/topics/*.md    `bx help <topic>`: flows, games, record, upload, chrome, agent, setup (a new file is a new topic)
+skill/topics/*.md    `bx help <topic>`: flows, games, record, upload, chrome, setup (a new file is a new topic)
 scripts/build-harness.ts  Bun.build bundle of harness.ts (+ self-heals dep dist)
 scripts/build-frontdoor.ts  on Windows: dotnet publish → dist/bx.exe (no build servers: no console windows); in
                      WSL: the same source in the .NET SDK container → dist/linux/bx, and ~/.bx/windows-home
@@ -87,7 +79,7 @@ tests/answers.test.ts  what bx says: popups, HTTP errors, page-scoped console/ne
                      viewport, b.until (live daemon, profile "bxtest-answers", fixtures/app/answers.html)
 tests/wsl.test.ts    BX_WSL_LIVE=<p>, in WSL: dist/linux/bx against a Windows daemon (paths, stdin, exits, session)
 tests/journal.test.ts  the command log: repeats, caps, old days (no browser)
-tests/flows.test.ts  synthesis + bx/flow-alias unit tests (no browser)
+tests/flows.test.ts  the runner's pure parts + the bx/flow alias (no browser)
 tests/record.test.ts recording unit tests; BX_RECORD_LIVE=<p> adds live start/mark/save/follow/mp4
 tests/screencast.test.ts  frame pacing, ring caps (no browser)
 tests/encoder.test.ts  live encoder on Playwright's ffmpeg: mixed frame sizes, stop before any frame (skips without it)
@@ -128,15 +120,13 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
 | Cleanup (orphans, locks, disk) | daemon/orphans.ts, maintenance.ts |
 | A verb's flags, Cmd mapping or human output | argv/verbs.ts (+ format.ts); the CLI and bx.exe both pick it up |
 | Which verbs bx.exe hands to bun | LOCAL_VERBS in argv/parse.ts AND LocalVerbs in dotnet/bx/Program.cs |
-| Agent prices / model ids | agent/pricing.ts (bump PRICES_CHECKED) |
 | How long profiles last | daemon/expiry.ts |
 | What `console`/`net` count as "this page" | daemon/observe.ts DocTracker, queryConsole/queryNet |
 | What becomes of a popup | daemon/session.ts onDialog/withDialogs, argv/format.ts formatDialog |
 | Page size | daemon/session.ts viewport/applyView; presets in argv/verbs.ts |
 | Upload: which input a target means | daemon/upload.ts + session.ts uploadTarget() |
 | Output budgets | protocol.ts BUDGET |
-| Agent behavior/system prompt | agent/driver.ts |
-| Flow verbs | flows/api.ts (+ synthesize.ts mapping) |
+| Flow verbs | flows/api.ts |
 | Recording/distill package | daemon/record.ts + daemon/harness/harness.ts |
 | What the toolbar button or Sal Widgets' bx panel says about a window | extension/src/background.ts judge() + BUTTON; contract in plans/2026-12-16-bx-widget.md |
 | The command log's fields | daemon/journalFile.ts JournalLine (add only: Sal Widgets reads it) |
@@ -170,14 +160,14 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
   platform's packages. Reinstall from scratch with `bun install --os='*' --cpu='*'`; never `bun install`
   from the Windows side, and a plain one in WSL only on an existing tree.
 - `cmd<T>` trusts the daemon's payload shape — compile-time contract only. If a
-  session.ts return shape changes, agent/tools.ts and cli.ts break at runtime
+  session.ts return shape changes, argv/verbs.ts and flows/api.ts break at runtime
   with no tsc error. Change protocol.ts first, then grep call sites.
 - Refs are element identities (daemon/resolve.ts, in-page `window.__bx`): they
   survive els scans and go stale only when the element leaves the page; numbers
   grow per tab and are never reused. Resolution marks the winner
   `data-bx-ref="<id>"` (visible in the DOM; the 16 newest marks are kept per
-  document). Flows/synthesis never use refs. Commands honor the optional `tab`
-  pin (stable page id); every agent run is pinned to its own tab — that is the
+  document). Flows never use refs. Commands honor the optional `tab`
+  pin (stable page id); every flow is pinned to its own tab — that is the
   concurrency guarantee. A pinned console/net sees only its own tab.
 - The active tab is held by Page identity, not index: a popup becomes active
   only when the active tab opened it; anything else opens in the background and
@@ -270,8 +260,8 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
 - `bx tab close --all` reopens one blank tab after closing every page — closing
   the last page of a persistent context can take the browser (and the daemon's
   usable context) down with it, so the blank keeps the context alive. Don't drop
-  it. `--others` keeps the active tab; plain `tab close` is unchanged. Agent tabs
-  are auto-closed by the driver's finally (tools.ts `pin.close()`), not by these.
+  it. `--others` keeps the active tab; plain `tab close` is unchanged. A flow
+  closes its own tab (FlowContext.close), not by these.
 - `/debug` has outside consumers: destedtui's bx screen (`destedtui --bx`,
   `bxtop`, G:\code\destedtui src/lib/bx.ts) parses it with its own zod mirror,
   and sal-widgets' Fleet row (G:\code\sal-widgets\src\SalWidgets.Core\Health\BxWatch.cs)
@@ -308,10 +298,9 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
 ## Status
 
 - v1 complete: verbs (incl. canvas mouse/drag/key/wheel + `drive` in-page
-  controller), flows, agent (haiku→sonnet→opus opt-in, budget/wall/stall
-  governance, --url/--enter/--win entry+win recipe), recording+distill,
-  bench, skill, bx.dested.com. Real-time-game driving live-proven (SceneBeans
-  Round 4 win $0.16; fixture-game agent win on Haiku $0.037).
+  controller), flows, recording+distill, bench, skill, bx.dested.com.
+  Real-time-game driving live-proven (SceneBeans Round 4). `bx agent` was
+  removed on 2026-12-26 (decisions.md); the verb answers with what to do instead.
 - npm: publishes as `bx-browser` (bin `bx`); `bx install-skill` copies
   skill/SKILL.md to ~/.claude/skills/bx. ⚠ npm still has 0.1.0 from 2026-08-07: publish
   before pointing anyone at `bun add -g bx-browser`. Site build snapshots the skill via

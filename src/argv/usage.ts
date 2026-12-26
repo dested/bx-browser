@@ -27,9 +27,8 @@ Navigation
 Observation
   els [--filter <text>]            interactive elements as [ref] role "name", with
       [--all [--from <n>]]         what a field holds (= "Medium") and, for ones that
-      [--diff] [--clickables]      read the same, their row (in "Alpha"). --all: every
-                                   one, a page at a time; --diff: only what changed
-                                   since the last els; --clickables: also
+      [--clickables]               read the same, their row (in "Alpha"). --all: every
+                                   one, a page at a time; --clickables: also
                                    cursor:pointer divs
   text [target] [--md] [--from <n>]
                                    visible text of the main content, or of one
@@ -124,24 +123,6 @@ Flows and automation
               [slug] [--mp4]
   record status                    what is recording, and which reports are still distilling
   record distill <dir>             re-run distill on a package (writes report.md)
-  agent "<instruction>"            let a cheap model drive; prints a short report
-                                   [--model haiku|sonnet|opus] [--opus]
-                                   [--save <name>] [--max-turns <n>] [--verbose]
-                                   [--budget <usd>] [--max-wall <s>]
-                                   [--url <u>] [--enter <js>] [--win <expr>]
-                                   [--vision]
-                                   --opus allows one final escalation to Opus 5.6
-                                   — complex flows only, ~2× Sonnet cost
-                                   --vision lets the model see screenshots
-                                   (canvas/game pages; costs image tokens)
-                                   --budget/--max-wall abort the run at that
-                                   estimated spend or elapsed time and still
-                                   print a report
-                                   --url opens the agent's tab there; --enter
-                                   <js> runs once before the first turn (kills
-                                   entry discovery on canvas apps); --win <expr>
-                                   is the success predicate — verified before a
-                                   pass is accepted
 
 Batch  (one process, many commands: ~1-3 ms each after the first)
   -                                read commands from stdin, one per line
@@ -173,7 +154,7 @@ Daemon
                                    every daemon. Idle daemons also exit on their
                                    own after 15 min (BX_IDLE_MINUTES, 0 = never)
   help [<topic>]                   this text, or a page on flows, games, record,
-                                   upload, chrome, agent or setup
+                                   upload, chrome or setup
 
 Flags
   --profile <name>                 browser session to use (default: "default")
