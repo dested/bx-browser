@@ -17,6 +17,7 @@ import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import { cmd } from "../client.ts";
 import { synthesizeFlow } from "../flows/synthesize.ts";
+import { claudeEnv } from "./env.ts";
 import { MODEL_IDS, costUsd, isLongPrompt, promptTokens, type Tokens } from "./pricing.ts";
 import { BX_SERVER_NAME, BX_TOOL_NAMES, createBxTools, type ToolSink } from "./tools.ts";
 import { BX_DIR_NAME } from "../protocol.ts";
@@ -357,6 +358,8 @@ async function runAttempt(
 
   const options: Options = {
     abortController: controller,
+    // Replaces the inherited environment: always the Claude Code login, never a project's API key.
+    env: claudeEnv(process.env),
     model: MODEL_IDS[tier],
     mcpServers: { [BX_SERVER_NAME]: tools.server },
     // `tools: []` drops every built-in (Bash, Read, Edit, WebFetch…); the MCP

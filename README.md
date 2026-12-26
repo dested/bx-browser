@@ -53,11 +53,9 @@ Same two lines on macOS, Linux, and Windows. The skill is what makes it
 automatic: Claude Code reaches for bx on its own whenever a browser task shows
 up — after installing, just say "use bx to verify your changes".
 
-`bx agent` runs through the Agent SDK with the same auth Claude Code itself
-uses — on a Max subscription that means no API key and no separate bill. Note:
-if `ANTHROPIC_API_KEY` is set in your environment, the Agent SDK bills the API
-instead; that is Claude Code's auth-resolution order, not something bx
-controls. Unset it to stay on the subscription.
+`bx agent` runs through the Agent SDK on the login Claude Code already has: no
+API key and no separate bill. An `ANTHROPIC_API_KEY` in your environment, or in
+the `.env` of the folder you run it from, is never passed on.
 
 From a checkout instead:
 
