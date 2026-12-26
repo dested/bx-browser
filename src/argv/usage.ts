@@ -10,6 +10,10 @@ Navigation
   open <url>                       open a url, then print its interactive elements;
                                    a page that answers 400 or more says so;
                                    --accept / --answer <text> as for an action
+       [--until <text>]            first wait for this text, for an expression to
+       [--js <expr>] [--idle]      be truthy, or for quiet; all of them within
+       [--timeout <ms>]            10 s. A miss says what the page shows instead
+       [--then els|text|snap|none] what to print of it (default els)
   back                             go back in history
   reload                           reload the current page
   tabs                             list open tabs
@@ -35,6 +39,11 @@ Observation
                                    target. An open dialog comes first. --md keeps
                                    headings, lists and links; --from reads on from
                                    where a long text was cut
+  check [--at <sizes>]             what looks broken, as text: a page wider than its
+                                   screen, text cut off or sticking out of its box,
+                                   pictures, scripts and requests that failed. --at
+                                   desktop,phone,1440x900 checks each size and puts
+                                   the page back. Exits 1 when it finds something
   snap [path] [--full]             screenshot, downscaled; --full for whole page
        [--el <target>] [--jpeg]    --el crops to one element; a .jpg path or
        [--quality <n>] [--stable]  --quality implies --jpeg; --stable waits for
@@ -110,7 +119,14 @@ are relative to that element's top-left, otherwise to the viewport)
                                    [--poll <ms>] (default 500)
 
 Flows and automation
-  run <flow.ts> [--record]         replay a typed flow file (zero model tokens)
+  run <flow>... [--record]         replay typed flow files (zero model tokens). A
+      [--parallel <n>] [--strict]  <flow> is a file, a folder (every *.flow.ts in it)
+      [--verbose]                  or a name (flows/<name>.flow.ts). One prints its
+                                   steps; more print a line each and why any failed.
+                                   --parallel: that many at once, a tab each, with
+                                   the same logins. --strict also fails on an HTTP
+                                   error, a popup nobody answered, or an uncaught
+                                   error on the page. --json: one object for them all
   record start [slug]              record one tab, no relaunch (default slug rec-<date-time>)
          [--tab <id> | --follow]   --tab: that tab, not the active one; --follow: move
          [--ring <secs>]           with the active tab; --ring: keep only the newest secs in

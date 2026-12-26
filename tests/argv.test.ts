@@ -277,9 +277,27 @@ describe("runVerb", () => {
   });
 
   test("an option snap or open doesn't have is not a file name or an address", async () => {
-    for (const [verb, args] of [["snap", ["--out", "a.png"]], ["open", ["--until", "Ready", "http://localhost:1"]]] as const) {
+    for (const [verb, args] of [["snap", ["--out", "a.png"]], ["open", ["--fresh"]]] as const) {
       await expect(runVerb(globals(), verb, [...args], fakeIO(() => ({ ok: true, data: {} })))).rejects.toThrow(CliError);
     }
+  });
+
+  test("open's waits and check's sizes reach the daemon; an option neither has gets a note", async () => {
+    const sent: Cmd[] = [];
+    const page = { id: 1, url: "http://a.test/", title: "A" };
+    const io = fakeIO((c) => {
+      sent.push(c);
+      return { ok: true, data: c.cmd === "check" ? { page, ok: false, sizes: [], problems: [], notes: [] } : { page } };
+    });
+    const run = (verb: string, ...args: string[]) => runVerb(globals(), verb, args, io);
+    expect(await run("open", "a.test", "--until", "Orders", "--js", "window.ready", "--timeout", "3000", "--then", "none", "--fresh")).toBe(0);
+    expect(sent[0]).toMatchObject({ cmd: "open", url: "a.test", until: "Orders", js: "window.ready", timeoutMs: 3000, then: "none" });
+    expect(io.err).toBe("note: bx open has no --fresh, so it did nothing\n");
+    // Found something: a result, and exit 1.
+    expect(await run("check", "--at", "phone,1440x900")).toBe(1);
+    expect(sent[1]).toMatchObject({ cmd: "check", at: [{ name: "phone", width: 390, touch: true }, { width: 1440, height: 900 }] });
+    await expect(run("check", "--at", "watch")).rejects.toThrow("not a page size");
+    await expect(run("open", "a.test", "--then", "pdf")).rejects.toThrow("open --then takes");
   });
 
   test("unknown verb prints the usage to stderr, exit 2", async () => {

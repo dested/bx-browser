@@ -2,6 +2,14 @@
 
 Newest first. Append-only; supersede, never delete.
 
+## 2026-12-26 — `bx check` reports only what nobody does on purpose; `bx run` is lenient unless `--strict`
+
+**Why:** a check that cries wolf gets ignored. The first version raised over 20 false hits on ten real sites: line clamps, code
+blocks that scroll, hidden labels on icon buttons, another site's tracker. They are now left alone. What still counts and
+may be meant: demo cards cropped on purpose, as on tailwindcss.com. Failing every flow on a 404 or a cancelled popup would have broken flows that pass today.
+`bx run <one file>` prints exactly what it did before, because Game Creators Club's runner reads that text.
+**Rejected:** a layout score or a visual diff (needs a baseline and a model to judge), a separate `bx suite` verb.
+
 ## 2026-12-26 — `bx agent` and `els --diff` are gone
 
 **Why:** 37 agent runs in over six weeks against 10,000 hand-driven turns, a third of them failed. It was 2,200 lines

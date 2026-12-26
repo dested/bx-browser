@@ -66,7 +66,7 @@ test(
     if (!r.ok) throw new Error(r.error.message);
 
     expect(r.data.page.title).toContain("TaskBox");
-    const rendered = r.data.els.rendered;
+    const rendered = r.data.els?.rendered ?? "";
     expect(rendered.includes("sign-in") || rendered.includes("Sign in")).toBe(true);
   },
   TIMEOUT,

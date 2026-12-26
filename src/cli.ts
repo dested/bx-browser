@@ -78,12 +78,26 @@ async function dispatch(g: Globals, command: string, args: string[]): Promise<nu
   switch (command) {
     case "run": {
       const record = takeFlag(args, "--record");
-      const file = args[0];
-      if (file === undefined) throw new CliError(2, "usage: bx run <flow.ts> [--record]");
+      const strict = takeFlag(args, "--strict");
+      const verbose = takeFlag(args, "--verbose");
+      const rawParallel = takeOption(args, "--parallel");
+      const parallel = rawParallel === undefined ? undefined : Number(rawParallel);
+      if (parallel !== undefined && !(Number.isInteger(parallel) && parallel >= 1 && parallel <= 8)) {
+        throw new CliError(2, "--parallel takes a whole number from 1 to 8");
+      }
+      const unknown = args.find((a) => a.startsWith("--"));
+      if (args.length === 0 || unknown !== undefined) {
+        throw new CliError(2, `${unknown === undefined ? "" : `bx run has no ${unknown}. `}usage: bx run <flow | folder | name>... [--parallel <n>] [--strict] [--verbose] [--record]`);
+      }
       // Loaded on demand: no other verb needs the runner on its startup path.
-      const { runFlow } = await import("./flows/runner.ts");
-      const passed = await runFlow(file, { profile: g.profile, record, headless: g.headless });
-      return passed ? 0 : 1;
+      const { flowFiles, runFlow, runSuite } = await import("./flows/runner.ts");
+      const files = await flowFiles(args);
+      const opts = { profile: g.profile, record, strict, headless: g.headless };
+      const [first] = files;
+      // One flow by name or path: every step as it happens.
+      if (first !== undefined && files.length === 1 && !g.json) return (await runFlow(first, opts)) ? 0 : 1;
+      if (record) throw new CliError(2, "--record films one flow at a time");
+      return (await runSuite(files, { ...opts, parallel, verbose, json: g.json })) ? 0 : 1;
     }
 
     case "agent":

@@ -19,6 +19,8 @@ export const CLIENT_HEADER = "x-bx-client";
 // to 1 s..10 min; drive gets its own timeoutMs + 5 s; recordings are exempt.
 export const DEADLINE_HEADER = "x-bx-deadline-ms";
 export const DEFAULT_DEADLINE_MS = 10_000;
+/** open --until, --js and --idle: a page on its way takes longer than one that's there. */
+export const OPEN_WAIT_MS = 10_000;
 
 // bx --chrome (daemon/relay.ts, extension/): `--chrome` is `--profile chrome`,
 // whose daemon attaches to the windows Sal lends through the bx extension

@@ -128,12 +128,17 @@ export default flow("login", async (b) => {
 ```bash
 bx run flows/examples/login.flow.ts
 bx run flows/examples/login.flow.ts --record   # replay and capture the video package
+bx run flows --parallel 4 --strict             # every flow in the folder, four at a time
 ```
 
 Flows are typechecked by `tsc`, live in version control, and cost nothing to
 run. A pass prints `PASS <name> (<ms>ms, <n> steps)`; a failure prints
 `FAIL <name> at <last step>: <message>` with the last five console errors and
-exits 1, so flows drop straight into CI or a pre-push hook. The context `b`
+exits 1, so flows drop straight into CI or a pre-push hook. `bx run` also takes a
+folder, several files or bare names (`bx run login checkout`), and prints a line
+per flow; `--parallel <n>` runs that many at once, `--strict` also fails on an
+HTTP error, an unanswered popup or an uncaught page error, and `bx --json run`
+prints one object for CI to read. The context `b`
 carries the CLI's verbs — `open`, `click`, `fill`, `select`, `upload`, `press`,
 `waitText`/`waitFor`/`sleep`, the four `expect*` assertions, `snap`, `text`,
 `js`, `back`, `reload` — with `wait` split into three explicit methods and no

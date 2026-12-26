@@ -14,7 +14,8 @@
   Run after touching daemon/, cli, client, or flows. Needs an installed Chrome, which WSL doesn't have: run it
   (and tests/resolve.test.ts, tests/answers.test.ts) from Windows, `powershell.exe -NoProfile -c "cd W:\code\bx; bun test tests/smoke.test.ts"`.
   Each has its own profile, so run the three side by side.
-- **[medium] What bx says:** `bun test tests/answers.test.ts` — 9 tests, ~20 s. After touching anything an agent reads.
+- **[medium] What bx says:** `bun test tests/answers.test.ts` — 15 tests, ~35 s. After touching anything an agent reads, check.ts or
+  the flow runner.
 - **[cheap] bx in WSL:** `bun run build:frontdoor` in WSL, then `BX_WSL_LIVE=<p> bun test tests/wsl.test.ts`.
 - **[medium] Bench:** `bun run bench` — writes bench-results.json; compare
   cold start (~0.7s) and els economics against the committed baseline.

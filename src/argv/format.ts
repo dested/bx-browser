@@ -3,6 +3,8 @@
 
 import type {
   ActionResult,
+  CheckProblem,
+  CheckResult,
   ChromeBridgeStatus,
   ConsoleEntry,
   DialogReport,
@@ -74,10 +76,30 @@ export function formatAction(verb: string, detail: string, r: ActionResult): str
       lines.push(`new tab ${index}${active ? " (now active)" : ` (in the background: bx tab ${index})`}: ${url}`);
     }
   }
-  const then = r.then;
-  if (then?.els) lines.push("", then.els.rendered.trim() || "(no interactive elements)");
+  lines.push(...thenLines(r.then));
+  return lines.join("\n");
+}
+
+/** What `--then` asked to see of the page. */
+export function thenLines(then: ActionResult["then"]): string[] {
+  const lines: string[] = [];
+  if (then?.els) lines.push("", renderEls(then.els));
   if (then?.text) lines.push("", renderText(then.text));
   if (then?.snap) lines.push(`saved ${then.snap.path} (${then.snap.width}x${then.snap.height})`);
+  return lines;
+}
+
+/** bx check: a line per size, then what is wrong at it. */
+export function formatCheck(r: CheckResult): string {
+  const list = (problems: CheckProblem[]): string[] => problems.map((p) => `  ${p.kind.padEnd(8)}${p.text}`);
+  const lines = [`${r.ok ? "✓" : "✗"} ${r.page.title || "(untitled)"} — ${r.page.url}`];
+  for (const s of r.sizes) {
+    const n = s.problems.length + s.more;
+    lines.push(`${s.name === undefined ? "" : `${s.name} `}${s.width}x${s.height}: ${n === 0 ? "nothing looks broken" : `${n} problem${n === 1 ? "" : "s"}`}`);
+    lines.push(...list(s.problems), ...(s.more > 0 ? [`  (+${s.more} more of the same kinds)`] : []));
+  }
+  if (r.problems.length > 0) lines.push("at any size:", ...list(r.problems));
+  if (r.notes.length > 0) lines.push(`not counted: ${r.notes.slice(0, 5).join("; ")}${r.notes.length > 5 ? `; ${r.notes.length - 5} more` : ""}`);
   return lines.join("\n");
 }
 

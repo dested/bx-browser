@@ -251,6 +251,8 @@ export interface NetRequest {
   url(): string;
   resourceType(): string;
   timing(): { responseEnd: number };
+  /** Playwright's: why a request that never got a response failed. */
+  failure?(): { errorText: string } | null;
 }
 export interface NetResponse<R extends NetRequest> {
   status(): number;
@@ -322,6 +324,8 @@ export class NetTracker<Req extends NetRequest, Res extends NetResponse<Req>> {
     try {
       const entry = this.entries.get(req) ?? this.push(req, 0, true);
       entry.failed = true;
+      const why = req.failure?.()?.errorText;
+      if (why) entry.error = why;
       entry.ms = this.duration(req);
     } catch {
       // page torn down mid-flight

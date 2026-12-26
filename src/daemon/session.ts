@@ -9,6 +9,7 @@ import path from "node:path";
 import {
   BUDGET,
   BX_DIR_NAME,
+  OPEN_WAIT_MS,
   EXTENSION_DIR,
   PROFILES_DIR,
   SNAPS_DIR,
@@ -31,6 +32,8 @@ import {
   type JsResult,
   type NetBodyResult,
   type NetEntry,
+  type CheckProblem,
+  type CheckResult,
   type OpenResult,
   type PageInfo,
   type SnapResult,
@@ -40,9 +43,10 @@ import {
   type TextResult,
   type ViewportResult,
 } from "../protocol.ts";
-import { formatDialog } from "../argv/format.ts";
+import { formatDialog, formatStatus } from "../argv/format.ts";
 import { parseTarget } from "../argv/target.ts";
 import { ACTION_LOG_CAP, ActionLog } from "./actionLog.ts";
+import { pageProblems } from "./check.ts";
 import { untilSeen } from "./input.ts";
 import { nearMatches, refCount, resolveTarget as resolveIn, scanEls } from "./resolve.ts";
 import { type GpuChoice, GpuError, resolveGpu } from "./gpu.ts";
@@ -76,7 +80,7 @@ function actionExtras(cmd: Cmd | null): { then?: ActionThen; until?: string; tim
   return {
     accept: "accept" in cmd ? cmd.accept : undefined,
     answer: "answer" in cmd ? cmd.answer : undefined,
-    then: "then" in cmd ? cmd.then : undefined,
+    then: "then" in cmd && cmd.cmd !== "open" ? cmd.then : undefined,
     until: "until" in cmd ? cmd.until : undefined,
     timeoutMs: "timeoutMs" in cmd ? cmd.timeoutMs : undefined,
   };
@@ -1485,14 +1489,9 @@ export class Session {
       // The action already ran (and is logged); this only decides the outcome.
       const until = extras.until;
       step(`wait for "${until}"`);
-      await page
-        .getByText(until)
-        .filter({ visible: true })
-        .first()
-        .waitFor({ state: "visible", timeout: extras.timeoutMs ?? BUDGET.DEFAULT_TIMEOUT_MS })
-        .catch(() => {
-          throw { code: "timeout", message: `"${until}" never appeared after ${cmd.cmd}` };
-        });
+      await this.textShown(page, until, extras.timeoutMs ?? BUDGET.DEFAULT_TIMEOUT_MS).catch(() => {
+        throw { code: "timeout", message: `"${until}" never appeared after ${cmd.cmd}` };
+      });
       if (spec) read = (await this.readDelta(page, spec)) ?? read;
     }
     const navigated = urlBefore !== page.url();
@@ -1655,12 +1654,13 @@ export class Session {
     const url =
       HAS_SCHEME.test(cmd.url) || OPAQUE_SCHEME.test(cmd.url) ? cmd.url : `https://${cmd.url}`;
     const page = await this.pageFor(cmd.tab);
-    const { out, dialogs } = await this.withDialogs(page, cmd, () => this.openOn(page, url));
+    const { out, dialogs } = await this.withDialogs(page, cmd, () => this.openOn(page, url, cmd));
     return { ...out, ...dialogs };
   }
 
-  private async openOn(page: Page, url: string): Promise<OpenResult> {
+  private async openOn(page: Page, url: string, cmd: CmdOf<"open">): Promise<OpenResult> {
     const urlBefore = page.url();
+    const mark = markConsole(this.buffers.console);
     this.pageLoads.delete(page);
     let interrupted = false;
     try {
@@ -1675,29 +1675,74 @@ export class Session {
     }
     step("wait for redirects");
     await this.urlSettled(page, interrupted);
-    let els: ElsResult;
+    this.appendAction(cmd, `opened ${url}`, this.pageId(page));
     try {
-      step("scan");
-      els = await scanEls(page);
+      await this.openReady(page, cmd);
     } catch (err) {
-      // It redirected again after the quiet window; scan the page it landed on.
-      if (!CONTEXT_GONE.test(errorMessage(err))) throw err;
+      // It never got there: what it is instead usually says why.
+      throw isTimeout(err) ? withNote(err, await this.whatItIs(page, mark)) : err;
+    }
+    const show = cmd.then ?? "els";
+    let seen: Pick<OpenResult, "els" | "then"> = {};
+    try {
+      seen = show === "none" ? {} : show === "els" ? await this.observeAfter(page, "els") : { then: await this.observeAfter(page, show) };
+    } catch (err) {
+      // It redirected again after the quiet window; read the page it landed on.
+      if (show === "none" || !CONTEXT_GONE.test(errorMessage(err))) throw err;
       step("wait for redirects");
       await this.urlSettled(page, true);
-      step("scan");
-      els = await scanEls(page);
+      seen = show === "els" ? await this.observeAfter(page, "els") : { then: await this.observeAfter(page, show) };
     }
-    this.appendAction({ cmd: "open", url }, `opened ${url}`, this.pageId(page));
+    // A page that renders itself often names itself last. A stuck one never answers.
+    await Promise.race([this.readTitle(page), sleep(500)]);
     const finalUrl = page.url();
-    const result: OpenResult = {
-      page: this.pageInfo(page),
-      els,
-    };
+    const result: OpenResult = { page: this.pageInfo(page), ...seen };
     if (normalizeUrl(finalUrl) !== normalizeUrl(url)) result.redirectedTo = finalUrl;
     const status = this.pageLoads.get(page)?.status;
     // 0 is Chrome's status for a file: page, which has none.
     if (status !== undefined && status > 0) result.status = status;
     return result;
+  }
+
+  /** open's --idle, --until and --js, in that order, on one clock. */
+  private async openReady(page: Page, cmd: CmdOf<"open">): Promise<void> {
+    const timeout = cmd.timeoutMs ?? OPEN_WAIT_MS;
+    const deadline = Date.now() + timeout;
+    const left = (): number => Math.max(1, deadline - Date.now());
+    if (cmd.idle === true) {
+      step("wait until idle");
+      await this.waitIdle(page, left());
+    }
+    if (cmd.until !== undefined) {
+      const { until } = cmd;
+      step(`wait for "${until}"`);
+      await this.textShown(page, until, left()).catch(() => {
+        throw waitTimeout(`opened, but "${until}" never showed`, timeout);
+      });
+    }
+    if (cmd.js !== undefined) {
+      step("wait for --js");
+      await this.pollJs(page, cmd.js, left());
+    }
+  }
+
+  /** The page an open ended on, in a few lines: its address, a bad status, script errors, how its text starts. */
+  private async whatItIs(page: Page, mark: number): Promise<string> {
+    const status = formatStatus(this.pageLoads.get(page)?.status);
+    const text = await this.readWhole(page, {}).catch(() => "");
+    const start = text.replace(/\s+/g, " ").trim().slice(0, 160);
+    return [
+      `it is at ${page.url()}${status === null ? "" : ` (${status})`}`,
+      ...newErrorsSince(this.buffers.console, mark, this.pageId(page))
+        .filter((e) => !(status !== null && e.endsWith(` ${page.url()}`)))
+        .slice(0, 3)
+        .map((e) => `⚠ console: ${e}`),
+      start === "" ? "it shows no text" : `it says: ${start}`,
+    ].join("\n");
+  }
+
+  private async textShown(page: Page, text: string, timeout: number): Promise<void> {
+    await page.getByText(text).filter({ visible: true }).first().waitFor({ state: "visible", timeout });
   }
 
   /**
@@ -1990,14 +2035,9 @@ export class Session {
         await sleep(Math.min(cmd.ms, 30000));
       } else if (cmd.text !== undefined) {
         const text = cmd.text;
-        await page
-          .getByText(text)
-          .filter({ visible: true })
-          .first()
-          .waitFor({ state: "visible", timeout })
-          .catch(() => {
-            throw waitTimeout(`text "${text}" was not visible`, timeout);
-          });
+        await this.textShown(page, text, timeout).catch(() => {
+          throw waitTimeout(`text "${text}" was not visible`, timeout);
+        });
       } else if (cmd.selector !== undefined) {
         const selector = cmd.selector;
         await page
@@ -2015,32 +2055,39 @@ export class Session {
         const want = cmd.url;
         await this.poll(timeout, async () => page.url().includes(want), () => `the URL never contained "${want}" (it is ${page.url()})`);
       } else if (cmd.js !== undefined) {
-        const source = jsPollProgram(cmd.js, BUDGET.JS_MAX_CHARS);
-        let lastError = "";
-        await this.poll(
-          timeout,
-          async () => {
-            try {
-              const read = await page.evaluate<{ truthy: boolean; json: string }>(source);
-              lastError = "";
-              value = read.json;
-              return read.truthy;
-            } catch (err) {
-              // Mid-navigation the context is gone; anything else is worth reporting.
-              const first = (errorMessage(err).split("\n")[0] ?? "").replace(/^page\.evaluate: /, "");
-              lastError = CONTEXT_GONE.test(errorMessage(err)) ? "" : first;
-              return false;
-            }
-          },
-          () => {
-            const last = lastError ? ` (last error: ${lastError})` : value === undefined ? "" : ` (last value: ${value.slice(0, 200)})`;
-            return `${cmd.js} never became truthy${last}`;
-          },
-          cmd.pollMs,
-        );
+        value = await this.pollJs(page, cmd.js, timeout, cmd.pollMs);
       }
       return { text: "waited", ...(value === undefined ? {} : { value }) };
     }, 0);
+  }
+
+  /** Waits until `js` is truthy; what it ended up as, serialized. */
+  private async pollJs(page: Page, js: string, timeout: number, everyMs?: number): Promise<string | undefined> {
+    const source = jsPollProgram(js, BUDGET.JS_MAX_CHARS);
+    let value: string | undefined;
+    let lastError = "";
+    await this.poll(
+      timeout,
+      async () => {
+        try {
+          const read = await page.evaluate<{ truthy: boolean; json: string }>(source);
+          lastError = "";
+          value = read.json;
+          return read.truthy;
+        } catch (err) {
+          // Mid-navigation the context is gone; anything else is worth reporting.
+          const first = (errorMessage(err).split("\n")[0] ?? "").replace(/^page\.evaluate: /, "");
+          lastError = CONTEXT_GONE.test(errorMessage(err)) ? "" : first;
+          return false;
+        }
+      },
+      () => {
+        const last = lastError ? ` (last error: ${lastError})` : value === undefined ? "" : ` (last value: ${value.slice(0, 200)})`;
+        return `${js} never became truthy${last}`;
+      },
+      everyMs,
+    );
+    return value;
   }
 
   /** Polls `check` every `everyMs`; `timeout` naming the condition when it never holds. */
@@ -2219,10 +2266,13 @@ export class Session {
       clip = { x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight };
     }
     const format: "jpeg" | "png" = opts.jpeg === true ? "jpeg" : "png";
+    // Output width: a whole page may be as tall as it is, anything else stays within SNAP_MAX_PIXELS.
+    const byArea = opts.full === true ? Infinity : Math.sqrt((BUDGET.SNAP_MAX_PIXELS * clip.width) / clip.height);
+    const widest = Math.min(BUDGET.SNAP_MAX_WIDTH, byArea);
     const paramsAt = (pixels: number) => ({
       format,
       ...(format === "jpeg" ? { quality: opts.quality ?? 80 } : {}),
-      clip: { ...clip, scale: Math.min(1, BUDGET.SNAP_MAX_WIDTH / (clip.width * pixels)) },
+      clip: { ...clip, scale: Math.min(1, widest / (clip.width * pixels)) },
       captureBeyondViewport: beyond,
     });
 
@@ -2231,7 +2281,7 @@ export class Session {
     let params = paramsAt(guess);
     let data = (await cdp.send("Page.captureScreenshot", params)).data;
     const pixels = imageSize(Buffer.from(data, "base64")).width / (clip.width * params.clip.scale);
-    const tooWide = clip.width * params.clip.scale * pixels > BUDGET.SNAP_MAX_WIDTH + 1;
+    const tooWide = clip.width * params.clip.scale * pixels > widest + 1;
     // Too small only happens after the window moved to another display.
     if (tooWide || pixels < guess * 0.9) {
       this.snapPixels.set(page, pixels);
@@ -2693,7 +2743,7 @@ export class Session {
     });
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: view.touch, ...(view.touch ? { maxTouchPoints: 5 } : {}) });
     this.views.set(page, view);
-    this.snapPixels.delete(page);
+    this.snapPixels.set(page, view.dpr);
   }
 
   async viewport(cmd: CmdOf<"viewport">): Promise<ViewportResult> {
@@ -2718,6 +2768,67 @@ export class Session {
       dpr: devicePixelRatio,
       touch: navigator.maxTouchPoints > 0 && matchMedia("(pointer: coarse)").matches,
     }));
+  }
+
+  /** What looks broken on the page, at its own size or at each of `at`. Nothing here takes a picture. */
+  async check(cmd: CmdOf<"check">): Promise<CheckResult> {
+    const page = await this.pageFor(cmd.tab);
+    const sizes: CheckResult["sizes"] = [];
+    if (cmd.at === undefined) sizes.push(await this.lookOver(page));
+    else {
+      if (this.chrome) {
+        throw { code: "bad_request", message: "bx --chrome shows pages at your window's own size: leave out --at, or use a bx profile" };
+      }
+      const set = this.views.get(page);
+      const was = set ?? { ...DEFAULT_VIEW, dpr: await page.evaluate(() => devicePixelRatio) };
+      try {
+        for (const { name, width, height, dpr, touch } of cmd.at) {
+          step(`resize to ${width}x${height}`);
+          await this.applyView(page, { width, height, dpr: dpr ?? 1, touch: touch === true });
+          sizes.push({ ...(name === undefined ? {} : { name }), ...(await this.lookOver(page)), width, height });
+        }
+      } finally {
+        await this.applyView(page, was).catch(() => undefined);
+        if (!set) this.views.delete(page);
+      }
+    }
+    const id = this.pageId(page);
+    const scope = { tab: id, page: true };
+    const problems: CheckProblem[] = [];
+    const notes: string[] = [];
+    const said = new Map<string, { where: string; n: number }>();
+    for (const e of queryConsole(this.buffers, scope).entries) {
+      // A resource that failed to load is in the requests below.
+      if (e.level === "warn" || e.text.startsWith("Failed to load resource")) continue;
+      const text = e.text.split("\n")[0]?.slice(0, 200) ?? "";
+      const known = said.get(text);
+      if (known) known.n++;
+      else said.set(text, { where: e.source ?? page.url(), n: 1 });
+    }
+    for (const [text, { where, n }] of said) problems.push({ kind: "error", where, text: n === 1 ? text : `${text} (${n} times)` });
+    const site = (url: string): string => (URL.canParse(url) ? new URL(url).hostname.split(".").slice(-2).join(".") : url);
+    for (const e of queryNet(this.buffers, { ...scope, failed: true, all: true }).entries) {
+      if (e.error === "net::ERR_ABORTED" || /\/favicon\.ico(\?|$)/.test(e.url)) continue;
+      const line = `${e.method} ${e.status === 0 ? (e.error ?? "failed") : e.status} ${e.url}`;
+      const asked = e.resourceType === "xhr" || e.resourceType === "fetch";
+      const expected = asked && e.status >= 400 && e.status < 500;
+      if (expected || site(e.url) !== site(page.url())) notes.push(line);
+      else problems.push({ kind: "request", where: e.url, text: line });
+    }
+    const ok = problems.length === 0 && sizes.every((s) => s.problems.length === 0);
+    return { page: this.pageInfo(page), ok, sizes, problems, notes };
+  }
+
+  /** One size of check: once the fonts are in and the layout has stopped changing. */
+  private async lookOver(page: Page): Promise<CheckResult["sizes"][number]> {
+    step("wait for the layout");
+    await page.evaluate(() => Promise.race([document.fonts.ready.then(() => 1), new Promise((r) => setTimeout(r, 1000))])).catch(() => undefined);
+    await page.evaluate(domQuiet, { quietMs: 150, capMs: 1500, delta: null }).catch(() => undefined);
+    step("look it over");
+    const view = this.views.get(page);
+    const found = await page.evaluate(pageProblems, { screen: view?.touch === true ? view.width : null, max: BUDGET.CHECK_MAX_PER_KIND });
+    const size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    return { ...size, ...found };
   }
 
   async tabs(): Promise<TabsResult> {

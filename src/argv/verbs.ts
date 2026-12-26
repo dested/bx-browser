@@ -18,6 +18,7 @@ import type {
   JsResult,
   NetBodyResult,
   NetEntry,
+  CheckResult,
   OpenResult,
   RecordStartResult,
   RecordStatusResult,
@@ -33,9 +34,11 @@ import { CliError } from "./errors.ts";
 import {
   formatAction,
   formatConsoleEntry,
+  formatCheck,
   formatDialog,
   formatNetEntry,
   formatStatus,
+  thenLines,
   moreText,
   renderEl,
   renderEls,
@@ -47,6 +50,7 @@ import {
   renderViewport,
 } from "./format.ts";
 import { callerFile, localFile } from "./paths.ts";
+import { parseSize, parseSizes } from "./sizes.ts";
 import { type ArgvEnv, type Globals, LOCAL_VERBS, takeFlag, takeOption } from "./parse.ts";
 import { isSelectorLike, type MatchOpts, parseTarget, parseUploadTarget } from "./target.ts";
 import { USAGE } from "./usage.ts";
@@ -171,6 +175,11 @@ function takeActionOpts(args: string[]): { settle?: number; then?: Then; until?:
   };
 }
 
+/** An option the verb doesn't have changes nothing, and saying so beats a caller who thinks it did. */
+function noteUnknown(io: VerbIO, verb: string, args: string[]): void {
+  for (const a of args) if (a.startsWith("--")) io.stderr(`note: bx ${verb} has no ${a}, so it did nothing\n`);
+}
+
 /** What to answer a confirm or prompt with. */
 function takeAnswers(args: string[]): { accept?: true; answer?: string } {
   const accept = takeFlag(args, "--accept");
@@ -199,12 +208,6 @@ async function sendEntries<T>(io: VerbIO, g: Globals, c: Cmd, format: (entry: T)
   return emit(io, g, res, () => (found === null ? "" : renderEntries(found, format)));
 }
 
-/** The sizes worth a name: an iPhone, an iPad, and what bx starts with. */
-const VIEWPORTS: Record<string, { width: number; height: number; dpr: number; touch: boolean }> = {
-  phone: { width: 390, height: 844, dpr: 3, touch: true },
-  tablet: { width: 820, height: 1180, dpr: 2, touch: true },
-  desktop: { width: 1280, height: 800, dpr: 1, touch: false },
-};
 
 function expectKind(kind: string): "text" | "url" | "visible" | "notVisible" {
   switch (kind) {
@@ -379,16 +382,39 @@ export async function runVerb(g: Globals, command: string, args: string[], io: V
   switch (command) {
     case "open": {
       const answers = takeAnswers(args);
-      const url = args[0];
-      if (url === undefined || url.startsWith("--")) throw new CliError(2, "usage: bx open <url> [--accept] [--answer <text>]");
-      return send<OpenResult>(io, g, { cmd: "open", url, ...answers }, (d) =>
-        [
-          `${formatStatus(d.status) ?? "✓"} ${d.page.title || "(untitled)"} — ${d.page.url}`,
-          ...(d.dialogs ?? []).map((x) => formatDialog(x)),
-          "",
-          renderEls(d.els),
-        ].join("\n"),
+      const timeoutMs = takeTimeout(args);
+      const idle = takeFlag(args, "--idle");
+      const until = takeOption(args, "--until");
+      const js = takeOption(args, "--js");
+      const then = takeOption(args, "--then");
+      if (then !== undefined && then !== "els" && then !== "text" && then !== "snap" && then !== "none") {
+        throw new CliError(2, `open --then takes els | text | snap | none, not "${then}"`);
+      }
+      const url = args.find((a) => !a.startsWith("--"));
+      if (url === undefined) {
+        throw new CliError(2, "usage: bx open <url> [--until <text>] [--js <expr>] [--idle] [--then els|text|snap|none] [--timeout <ms>]");
+      }
+      noteUnknown(io, "open", args);
+      return send<OpenResult>(
+        io,
+        g,
+        { cmd: "open", url, idle: idle || undefined, until, js, timeoutMs, then, ...answers },
+        (d) =>
+          [
+            `${formatStatus(d.status) ?? "✓"} ${d.page.title || "(untitled)"} — ${d.page.url}`,
+            ...(d.dialogs ?? []).map((x) => formatDialog(x)),
+            ...(d.els ? ["", renderEls(d.els)] : thenLines(d.then)),
+          ].join("\n"),
       );
+    }
+
+    case "check": {
+      const at = takeOption(args, "--at");
+      noteUnknown(io, "check", args);
+      const sizes = at === undefined ? undefined : parseSizes(at.split(",").map((s) => s.trim()).filter((s) => s !== ""));
+      const res = await io.send<CheckResult>({ cmd: "check", at: sizes }, g);
+      const code = emit(io, g, res, formatCheck);
+      return code === 0 && res.ok && !res.data.ok ? 1 : code;
     }
 
     case "els": {
@@ -396,6 +422,7 @@ export async function runVerb(g: Globals, command: string, args: string[], io: V
       const clickables = takeFlag(args, "--clickables");
       const filter = takeOption(args, "--filter");
       const from = takeFrom(args);
+      noteUnknown(io, "els", args);
       return send<ElsResult>(io, g, { cmd: "els", all, from, filter, clickables }, renderEls);
     }
 
@@ -700,17 +727,15 @@ export async function runVerb(g: Globals, command: string, args: string[], io: V
         if (rawDpr !== undefined || touch) throw new CliError(2, usage);
         return send<ViewportResult>(io, g, { cmd: "viewport" }, renderViewport);
       }
-      const named = VIEWPORTS[size];
-      const m = /^(\d{3,4})x(\d{3,4})$/i.exec(size);
-      if (named === undefined && m === null) throw new CliError(2, usage);
-      const dpr = rawDpr === undefined ? named?.dpr : Number(rawDpr);
+      const chosen = parseSize(size);
+      if (chosen === null) throw new CliError(2, usage);
+      const { width, height } = chosen;
+      const dpr = rawDpr === undefined ? chosen.dpr : Number(rawDpr);
       if (dpr !== undefined && !(dpr >= 0.5 && dpr <= 5)) throw new CliError(2, "--dpr takes a number from 0.5 to 5");
-      const width = named?.width ?? Number(m?.[1]);
-      const height = named?.height ?? Number(m?.[2]);
       return send<ViewportResult>(
         io,
         g,
-        { cmd: "viewport", width, height, dpr, touch: touch || named?.touch === true },
+        { cmd: "viewport", width, height, dpr, touch: touch || chosen.touch === true },
         (d) => `✓ viewport ${renderViewport(d)}`,
       );
     }

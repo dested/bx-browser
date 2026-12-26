@@ -9,7 +9,7 @@ A real Chrome that stays open between commands, driven one Bash call at a time. 
 profile. The loop is **open, act, read the answer**. Every answer is text, already cut to size.
 
 ```bash
-bx --profile myapp open http://localhost:7421    # title, url, numbered elements
+bx --profile myapp open http://localhost:7421 --until "Sign in"    # title, url, numbered elements
 bx --profile myapp fill Email me@example.com
 bx --profile myapp click "Sign in" --until "Welcome"
 bx --profile myapp expect url /home              # exit 1 if it isn't
@@ -26,7 +26,10 @@ dialog, `dom +14 −7`, the focus, a new tab. Read that before you run anything 
 
 - **Wait for the outcome, not for time.** `--until "Saved"` on the action itself, or `bx wait "Saved"`,
   `--gone Spinner`, `--url /orders`, `--js "window.ready"`, `--idle`. Never `sleep` or `wait 2000`.
-- **See the page in the same call:** `--then els`, `--then text` or `--then snap`. (`open` always lists the elements.)
+- **`open` waits too:** `--until "Orders"`, `--js "window.ready"` or `--idle`, up to 10 s. A miss says what the page
+  shows instead, with its errors.
+- **See the page in the same call:** `--then els`, `--then text` or `--then snap`. `open` lists the elements unless
+  you ask for one of the others, or `--then none`.
 - **Popups are cancelled unless you say otherwise.** `⚠ confirm "Delete 3 items?" was cancelled` means nothing was
   deleted: run it again with `--accept`. `--answer "text"` fills in a prompt.
 - **Several steps in one call:** chain them: `bx fill Email a@b.c && bx click Save && bx expect text Saved`. It stops at
@@ -41,10 +44,14 @@ dialog, `dom +14 −7`, the focus, a new tab. Read that before you run anything 
 | Is it right? | `bx expect text\|url\|visible\|not-visible <value>` |
 | What does the app think? | `bx js "store.getState().cart.length"` |
 | Did anything break? | `bx console` and `bx net --failed` |
+| Is the layout sound, on a phone too? | `bx check --at desktop,phone` |
 | What did the server answer? | `bx net`, then `bx net body <id>` |
 | How does it **look**? | `bx snap`, then Read the file |
 
-`snap` is for layout, colour, images and canvas. If the question is whether something is there or what it says, a
+`check` finds what is broken without a picture: a page wider than the screen, text cut off or sticking out of its box,
+images, scripts and requests that failed. It exits 1 and names the element. It can't tell you whether the page looks good.
+
+`snap` is for that: composition, colour, images and canvas. If the question is whether something is there or what it says, a
 screenshot costs an extra turn and answers it worse. `--el <target>` crops, `--full` takes the whole page.
 
 `js` takes an expression, or statements whose last expression is the result. For anything with quotes in it, pipe
@@ -70,14 +77,15 @@ bx viewport phone          # 390x844 at 3x, touch; also tablet, desktop
 bx viewport 1440x900       # --dpr 2, --touch
 ```
 
-It holds for the tab and the ones opened after it. Don't start a browser of your own for this.
+It holds for the tab and the ones opened after it. To look for breakage at several sizes, `bx check --at` does the
+resizing and puts it back. Don't start a browser of your own for this.
 
 ## Verify a fix
 
 ```bash
-bx open http://localhost:7421/orders
+bx open http://localhost:7421/orders --until "Place order"
 bx click "Place order" --until "Order placed"
-bx console; bx net --failed
+bx check --at desktop,phone      # layout, console and requests in one go
 ```
 
 Report what you saw, with the text or the exit code. To keep the check, write it as a flow: `bx help flows`.

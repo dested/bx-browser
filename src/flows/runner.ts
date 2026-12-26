@@ -1,9 +1,10 @@
-// Replays a flow file. Zero model tokens: import the module, run its steps in
-// a tab of their own, print a one-line verdict. On failure, print the near
+// Replays flow files. Zero model tokens: import the module, run its steps in a
+// tab of their own, print a one-line verdict; many of them, several at once. On failure, print the near
 // matches, save a screenshot and an els dump beside the flow, and surface the
 // tab's console errors that most often explain it.
 
 import { plugin } from "bun";
+import { readdir, stat } from "node:fs/promises";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { callerFile, shownPath } from "../argv/paths.ts";
@@ -70,90 +71,218 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** Why a flow file didn't load; Bun's own errors know the line. */
+function loadError(err: unknown): string {
+  const at: unknown = typeof err === "object" && err !== null ? Reflect.get(err, "position") : undefined;
+  if (typeof at !== "object" || at === null) return errorMessage(err);
+  return `line ${String(Reflect.get(at, "line"))}: ${errorMessage(err)}: ${String(Reflect.get(at, "lineText")).trim().slice(0, 120)}`;
+}
+
 /** `<dir>/<name>` of a flow file minus `.flow.ts` (or its extension): failure artifacts sit beside it. */
 export function failureBase(abs: string): string {
   const name = path.basename(abs).replace(/\.flow\.[cm]?[jt]sx?$/i, "").replace(/\.[cm]?[jt]sx?$/i, "");
   return path.join(path.dirname(abs), name);
 }
 
-export async function runFlow(
-  file: string,
-  opts: { profile: string; record: boolean; headless?: boolean },
-): Promise<boolean> {
-  const abs = callerFile(file, process.cwd(), process.env["BX_WSL"] || undefined);
+export interface RunOptions {
+  profile: string;
+  headless?: boolean | undefined;
+  /** Film the flow (one at a time: a recording follows one tab). */
+  record?: boolean;
+  /** See FlowContextOptions.strict; an uncaught error on the page fails it too. */
+  strict?: boolean;
+}
+
+/** One flow's outcome. */
+export interface FlowRun {
+  /** Its file name without .flow.ts: what `bx run <name>` takes. */
+  name: string;
+  file: string;
+  ok: boolean;
+  ms: number;
+  steps: number;
+  /** Failed: the step it was at, and why. */
+  at?: string;
+  error?: string;
+  /** Failed: near matches, the page's console errors, and the files saved beside the flow. */
+  details?: string[];
+}
+
+type Print = (line: string) => void;
+const toStdout: Print = (line) => {
+  process.stdout.write(`${line}\n`);
+};
+
+async function loadFlow(abs: string): Promise<Flow> {
   aliasFlowImport(abs);
   const mod: unknown = await import(pathToFileURL(abs).href);
   const flow = typeof mod === "object" && mod !== null ? Reflect.get(mod, "default") : undefined;
-  if (!isFlow(flow)) {
-    throw new CliError(2, `not a flow file — default-export flow(name, fn): ${abs}`);
-  }
+  if (!isFlow(flow)) throw new CliError(2, `not a flow file — default-export flow(name, fn): ${abs}`);
+  return flow;
+}
 
+/** Runs one flow in a tab of its own; `print` gets a line per step and note. */
+async function play(flow: Flow, abs: string, opts: RunOptions, print: Print): Promise<FlowRun> {
   const start = opts.headless === undefined ? undefined : { headless: opts.headless };
   const slug = slugify(flow.name);
-  let recording = false;
-  if (opts.record) {
+  if (opts.record === true) {
     // The flow's tab opens on its first step and takes the front; follow moves the capture onto it.
     const res = await cmd(opts.profile, { cmd: "recordStart", slug, follow: true }, start);
     if (!res.ok) throw new CliError(1, `could not start recording: ${res.error.message}`);
-    recording = true;
   }
 
-  let lastLabel = "start";
-  let steps = 0;
+  const run: FlowRun = { name: path.basename(failureBase(abs)), file: abs, ok: false, ms: 0, steps: 0 };
+  let at = "start";
   const ctx = new FlowContext(
     opts.profile,
     {
       onStep(label, ms) {
-        steps++;
-        lastLabel = label;
-        process.stdout.write(`  • ${label} (${ms}ms)\n`);
+        run.steps++;
+        at = label;
+        print(`  • ${label} (${ms}ms)`);
       },
-      onNote(text) {
-        process.stdout.write(`    ${text}\n`);
-      },
+      onNote: (text) => print(`    ${text}`),
     },
     // A recording captures the tab the flow drives, which must be in front to paint.
-    { headless: opts.headless, background: !opts.record },
+    { headless: opts.headless, background: opts.record !== true, strict: opts.strict === true },
   );
 
   const started = Date.now();
   try {
     await flow.fn(ctx);
-    process.stdout.write(`PASS ${flow.name} (${Date.now() - started}ms, ${steps} steps)\n`);
-    return true;
+    if (opts.strict === true) {
+      const thrown = (await ctx.consoleErrors()).filter((e) => e.level === "pageerror");
+      if (thrown[0]) throw new FlowAssertionError(`the page threw: ${thrown[0].text.split("\n")[0] ?? ""}`);
+    }
+    run.ok = true;
+    run.ms = Date.now() - started;
   } catch (err) {
-    await reportFailure(ctx, flow.name, lastLabel, err, failureBase(abs));
-    return false;
+    run.ms = Date.now() - started;
+    run.at = at;
+    run.error =
+      err instanceof FlowAssertionError
+        ? err.detail
+        : err instanceof FlowStepError
+          ? `${err.error.code}: ${err.error.message}`
+          : errorMessage(err);
+    run.details = await failureDetails(ctx, err, failureBase(abs));
   } finally {
-    if (recording) {
+    if (opts.record === true) {
       const outDir = path.resolve(process.cwd(), "recordings", slug);
       const res = await cmd<RecordStopResult>(opts.profile, { cmd: "recordStop", outDir });
       if (!res.ok) process.stderr.write(`✗ recording: ${res.error.message}\n`);
       else {
         const note = res.data.distill === "running" ? " (report.md distills in the background)" : "";
-        process.stdout.write(`recording → ${shownPath(outDir)}${note}\n`);
+        print(`recording → ${shownPath(outDir)}${note}`);
       }
     }
     // Only after recordStop: closing the recorded tab first ends its capture early.
     await ctx.close();
   }
+  return run;
 }
 
-async function reportFailure(ctx: FlowContext, name: string, label: string, err: unknown, base: string): Promise<void> {
-  const message =
-    err instanceof FlowAssertionError
-      ? err.detail
-      : err instanceof FlowStepError
-        ? `${err.error.code}: ${err.error.message}`
-        : errorMessage(err);
-  process.stdout.write(`FAIL ${name} at ${label}: ${message}\n`);
+async function failureDetails(ctx: FlowContext, err: unknown, base: string): Promise<string[]> {
   const near = err instanceof FlowStepError ? (err.error.nearMatches ?? []) : [];
-  if (near.length > 0) {
-    process.stdout.write("  near matches:\n");
-    for (const el of near) process.stdout.write(`    ${renderEl(el)}\n`);
+  return [
+    ...(near.length > 0 ? ["near matches:", ...near.map((el) => `  ${renderEl(el)}`)] : []),
+    ...(await ctx.captureFailure(base)).map((file) => `saved ${shownPath(file)}`),
+    ...(await ctx.consoleErrors()).slice(-FAILURE_CONSOLE_LINES).map(formatConsoleEntry),
+  ];
+}
+
+/** `bx run <flow>`: every step as it happens, then PASS or FAIL. */
+export async function runFlow(file: string, opts: RunOptions): Promise<boolean> {
+  const abs = callerFile(file, process.cwd(), process.env["BX_WSL"] || undefined);
+  const flow = await loadFlow(abs);
+  const run = await play(flow, abs, opts, toStdout);
+  if (run.ok) toStdout(`PASS ${flow.name} (${run.ms}ms, ${run.steps} steps)`);
+  else {
+    toStdout(`FAIL ${flow.name} at ${run.at ?? "start"}: ${run.error ?? ""}`);
+    for (const line of run.details ?? []) toStdout(`  ${line}`);
   }
-  for (const saved of await ctx.captureFailure(base)) process.stdout.write(`  saved ${shownPath(saved)}\n`);
-  for (const entry of (await ctx.consoleErrors()).slice(-FAILURE_CONSOLE_LINES)) {
-    process.stdout.write(`  ${formatConsoleEntry(entry)}\n`);
+  return run.ok;
+}
+
+const FLOW_FILE = /\.flow\.[cm]?[jt]sx?$/i;
+
+/**
+ * The flows `args` name, in order and once each: a file, a folder (every
+ * *.flow.ts under it), or a flow's bare name, which is flows/<name>.flow.ts.
+ */
+export async function flowFiles(args: string[], cwd = process.cwd(), wsl = process.env["BX_WSL"] || undefined): Promise<string[]> {
+  const found = new Set<string>();
+  for (const arg of args) {
+    const abs = callerFile(arg, cwd, wsl);
+    const kind = await stat(abs).catch(() => null);
+    if (kind?.isDirectory()) {
+      const inside = (await readdir(abs, { recursive: true }))
+        .filter((f) => FLOW_FILE.test(f) && !/(^|[\\/])node_modules[\\/]/.test(f))
+        .sort();
+      if (inside.length === 0) throw new CliError(2, `no *.flow.ts files in ${shownPath(abs)}`);
+      for (const f of inside) found.add(path.join(abs, f));
+      continue;
+    }
+    const named = path.resolve(cwd, "flows", `${arg}.flow.ts`);
+    if (kind?.isFile()) found.add(abs);
+    else if (/^[\w.-]+$/.test(arg) && (await stat(named).catch(() => null))?.isFile()) found.add(named);
+    else throw new CliError(2, `no flow at ${shownPath(abs)}${/^[\w.-]+$/.test(arg) ? `, nor at ${shownPath(named)}` : ""}`);
   }
+  return [...found];
+}
+
+export interface SuiteOptions extends RunOptions {
+  /** How many run at once, each in its own tab of the one browser. */
+  parallel?: number;
+  /** Print the steps of every flow, not just what failed. */
+  verbose?: boolean;
+  json?: boolean;
+}
+
+/** `bx run <many>`: a line per flow as it finishes, what failed and why, and the count. */
+export async function runSuite(files: string[], opts: SuiteOptions): Promise<boolean> {
+  const print: Print = opts.json === true ? () => undefined : toStdout;
+  // A flow's own console.log would land in the middle of the JSON.
+  const log = console.log;
+  if (opts.json === true) console.log = console.error;
+  const began = Date.now();
+  const width = Math.min(40, Math.max(...files.map((f) => path.basename(failureBase(f)).length)));
+  const runs: FlowRun[] = [];
+  const queue = [...files];
+  const worker = async (): Promise<void> => {
+    for (let abs = queue.shift(); abs !== undefined; abs = queue.shift()) {
+      const steps: string[] = [];
+      let run: FlowRun;
+      try {
+        run = await play(await loadFlow(abs), abs, opts, (line) => steps.push(line));
+      } catch (err) {
+        // The file itself: a syntax error, a missing import, no flow in it.
+        run = { name: path.basename(failureBase(abs)), file: abs, ok: false, ms: 0, steps: 0, at: "load", error: loadError(err) };
+      }
+      runs.push(run);
+      print(`${run.ok ? "✓" : "✗"} ${run.name.padEnd(width)}  ${String(run.ms).padStart(6)}ms  ${run.steps} step${run.steps === 1 ? "" : "s"}`);
+      if (opts.verbose === true) for (const line of steps) print(`  ${line}`);
+      if (!run.ok) for (const line of [`at ${run.at ?? "start"}: ${run.error ?? ""}`, ...(run.details ?? [])]) print(`    ${line.replaceAll("\n", "\n    ")}`);
+    }
+  };
+  try {
+    // Started here, or the first flows would each start a browser of their own.
+    const up = await cmd(opts.profile, { cmd: "status" }, opts.headless === undefined ? undefined : { headless: opts.headless });
+    if (!up.ok) throw new CliError(3, up.error.message);
+    await Promise.all(Array.from({ length: Math.min(opts.parallel ?? 1, files.length) }, worker));
+  } finally {
+    console.log = log;
+  }
+
+  const failed = runs.filter((r) => !r.ok);
+  const ms = Date.now() - began;
+  if (opts.json === true) {
+    const flows = runs.map((r) => ({ ...r, file: shownPath(r.file) }));
+    process.stdout.write(`${JSON.stringify({ ok: failed.length === 0, passed: runs.length - failed.length, failed: failed.length, ms, flows })}\n`);
+  } else {
+    print(`${runs.length - failed.length} passed, ${failed.length} failed (${(ms / 1000).toFixed(1)}s)`);
+    // Far up the screen by now, and ready to paste after `bx run`.
+    if (failed.length > 0 && runs.length > 5) print(`failed: ${failed.map((r) => r.name).join(" ")}`);
+  }
+  return failed.length === 0;
 }

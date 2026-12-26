@@ -51,6 +51,7 @@ import { expireProfiles, stampNewProfile } from "./expiry.ts";
 import { JournalFile, openJournalDir, stripUrls } from "./journalFile.ts";
 import { pruneSnaps, snapDays } from "./orphans.ts";
 import { serveArgv } from "../argv/serve.ts";
+import { openWaitMs } from "../argv/parse.ts";
 
 // K2: cache V8 bytecode for modules loaded from here on (chiefly the lazy
 // playwright-core import, ~45 ms saved per cold start). Node 22.1+ only.
@@ -192,6 +193,7 @@ function deadlineFor(cmd: Cmd, header: string | string[] | undefined): number | 
   if (cmd.cmd === "recordStart") return Math.max(RECORD_START_DEADLINE_MS, deadlineFromHeader(header));
   let ms = deadlineFromHeader(header);
   if ("timeoutMs" in cmd && cmd.timeoutMs !== undefined) ms = Math.max(ms, cmd.timeoutMs + 5000);
+  ms = Math.max(ms, openWaitMs(cmd));
   if (cmd.cmd === "wait" && cmd.ms !== undefined) ms = Math.max(ms, Math.min(cmd.ms, 30000) + 5000);
   return Math.min(DEADLINE_MAX_MS, ms);
 }
@@ -265,6 +267,8 @@ async function dispatch(cmd: Cmd): Promise<unknown> {
   switch (cmd.cmd) {
     case "open":
       return session.open(cmd);
+    case "check":
+      return session.check(cmd);
     case "els":
       return session.els(cmd);
     case "click":

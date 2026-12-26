@@ -60,7 +60,9 @@ function waitText(cmd: Extract<Cmd, { cmd: "wait" }>): string {
 export function summarizeCmd(cmd: Cmd): string {
   switch (cmd.cmd) {
     case "open":
-      return oneLine(`open ${cmd.url}`);
+      return oneLine(`open ${cmd.url}${cmd.until === undefined ? "" : ` until ${cmd.until}`}`);
+    case "check":
+      return `check${cmd.at ? ` at ${cmd.at.map((s) => s.name ?? `${s.width}x${s.height}`).join(", ")}` : ""}`;
     case "click":
       return oneLine(`click ${targetText(cmd.target)}`);
     case "fill":

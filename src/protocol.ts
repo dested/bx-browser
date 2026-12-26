@@ -50,6 +50,7 @@ export {
   CLIENT_HEADER,
   DEADLINE_HEADER,
   DEFAULT_DEADLINE_MS,
+  OPEN_WAIT_MS,
   EXTENSION_DIR,
   JOURNAL_DIR,
   LOGS_DIR,
@@ -130,7 +131,9 @@ export const BUDGET = {
   CONSOLE_MAX_ENTRIES: 30,
   NET_MAX_ENTRIES: 30,
   RING_BUFFER_SIZE: 500,
-  SNAP_MAX_WIDTH: 1024, // downscale screenshots to this width
+  SNAP_MAX_WIDTH: 1024, // downscale screenshots to this width…
+  SNAP_MAX_PIXELS: 1024 * 768, // …and to this many pixels, unless --full: a phone is taller than it is wide
+  CHECK_MAX_PER_KIND: 5,
   DEFAULT_TIMEOUT_MS: 5000,
 } as const;
 
@@ -179,7 +182,38 @@ const entryScope = {
 };
 
 export const CmdSchema = z.discriminatedUnion("cmd", [
-  z.object({ cmd: z.literal("open"), url: z.string(), ...dialogAnswer, ...tabPin }),
+  // idle, until, js: what the page has to be before open answers; all of them, on
+  // one clock. then: what to show of it (els by default).
+  z.object({
+    cmd: z.literal("open"),
+    url: z.string(),
+    idle: z.boolean().optional(),
+    until: z.string().min(1).optional(),
+    js: z.string().min(1).optional(),
+    timeoutMs: z.number().optional(), // for those three; default OPEN_WAIT_MS
+    then: z.enum(["els", "text", "snap", "none"]).optional(),
+    ...dialogAnswer,
+    ...tabPin,
+  }),
+  // What looks broken: at the page's own size, or at each of `at`, after which
+  // the page gets its size back.
+  z.object({
+    cmd: z.literal("check"),
+    at: z
+      .array(
+        z.object({
+          name: z.string().optional(),
+          width: z.number().int().min(100).max(4000),
+          height: z.number().int().min(100).max(4000),
+          dpr: z.number().min(0.5).max(5).optional(),
+          touch: z.boolean().optional(),
+        }),
+      )
+      .min(1)
+      .max(6)
+      .optional(),
+    ...tabPin,
+  }),
   z.object({
     cmd: z.literal("els"),
     all: z.boolean().optional(), // every element, ELS_ALL_MAX_CHARS at a time
@@ -461,7 +495,8 @@ export interface PageInfo {
 
 export interface OpenResult {
   page: PageInfo;
-  els: ElsResult;
+  els?: ElsResult; // unless `then` asked for something else
+  then?: ActionResult["then"]; // text or snap
   redirectedTo?: string; // final URL when the page redirected itself after load
   status?: number; // HTTP status of the page; absent for data:, about: and the like
   dialogs?: DialogReport[];
@@ -550,8 +585,22 @@ export interface NetEntry {
   status: number; // 0 = failed/aborted
   ms: number; // duration
   failed: boolean;
+  error?: string; // status 0: Chrome's reason, e.g. net::ERR_ABORTED
   doc?: number; // which of its tab's documents asked for it
   earlier?: true; // asked for by a page its tab has since left (or by a closed tab)
+}
+/** One thing bx check found. `where` names the element, or the address of a request. */
+export interface CheckProblem {
+  kind: "zoom" | "wide" | "cut" | "spill" | "image" | "error" | "request";
+  where: string;
+  text: string;
+}
+export interface CheckResult {
+  page: PageInfo;
+  ok: boolean;
+  sizes: { name?: string; width: number; height: number; problems: CheckProblem[]; more: number }[];
+  problems: CheckProblem[]; // whatever the size: script errors and failed requests
+  notes: string[]; // not counted: a 4xx to a script may be expected, another site's failure isn't this page's
 }
 // console and net with `counted`.
 export interface EntriesResult<T> {

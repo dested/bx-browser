@@ -1,7 +1,14 @@
 bx flows: checks that replay with no model
 
-A flow is a TypeScript file. `bx run flows/checkout.flow.ts` runs it, prints
-each step and exits 1 at the first failure. Commit flows to the project.
+A flow is a TypeScript file. `bx run checkout` runs flows/checkout.flow.ts,
+prints each step and exits 1 at the first failure. Commit flows to the project.
+
+  bx run flows --parallel 4    every flow in the folder, four at a time, a line
+                               each and why any failed. They share the logins
+  bx run login checkout        these two
+  --strict                     also fail on an HTTP error, a popup no step
+                               answered, or an uncaught error on the page
+  bx --json run flows          one object: passed, failed, and each flow
 
   import { flow } from "bx/flow";
 
@@ -13,11 +20,13 @@ each step and exits 1 at the first failure. Commit flows to the project.
 
 Steps take the same targets as the CLI, as text, @refs or selectors:
 
-  b.open(url, { accept, answer })  b.click(t, { accept, answer })
+  b.open(url, { until, js, idle, timeoutMs, status, accept, answer })
+                                 b.click(t, { accept, answer })
   b.fill(t, value)               b.press(key, { accept, answer })
   b.select(t, value)             b.upload(t, files)
   b.expectText(s) / expectUrl(s) / expectVisible(t) / expectNotVisible(t)
   b.expectJs(code) / expectNoConsoleErrors()
+  b.check("desktop", "phone")    fails when something looks broken (bx check)
   b.viewport(390, 844, { dpr: 3, touch: true })
   b.until(code, { timeoutMs, pollMs })
                                  waits until it is truthy and returns the value

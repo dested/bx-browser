@@ -25,6 +25,7 @@ src/
     format.ts        human renderers (actions, els, status, console/net, tabs)
     paths.ts         localFile / callerFile: a typed path → one this OS opens (/w, /mnt/c, \\wsl.localhost, both
                      directions); pathsForCaller: result paths back in a WSL caller's own form
+    sizes.ts         phone / tablet / desktop / WxH, for viewport, check --at and b.check
     target.ts        parseTarget; envelope.ts response check; usage.ts USAGE; errors.ts CliError
   maintenance.ts     bx doctor / bx gc (Bun side; dry run unless --fix / --yes; never follows links)
   chromeInstall.ts   bx chrome install: Bun.build of extension/ into ~/.bx/extension
@@ -44,6 +45,8 @@ src/
     input.ts         did the page get the click or key? performance.eventCounts before and after, resend, then error
     hideWindows.ts   forces windowsHide on every child_process.spawn (imported first; stops ffmpeg console windows)
     upload.ts        bx upload: file checks, finding the (hidden) file input behind a target, what it received
+    check.ts         bx check's in-page half: too wide, cut off, sticking out, broken images. Everything people do on
+                     purpose (ellipsis, clamp, mask, clip-path, scrollers, closed or off-screen parts) stays quiet
     distill.ts       els in-page scan: shadow DOM, same-origin iframes, modals, --clickables
     observe.ts       console/net circular buffers tagged by tab, net ids + netBody, per-action error marks
     osPassword.ts    pre-launch seed of Chrome's OS blank-password cache (stops failed Windows logons)
@@ -60,12 +63,13 @@ src/
     harness/harness.ts  browser-side: runs video-to-prompt distill() in-page
   flows/
     api.ts           flow() + FlowContext (what "bx/flow" resolves to)
-    runner.ts        bx run: import flow file, per-step log, PASS/FAIL
+    runner.ts        bx run: one flow (runFlow: steps, then PASS/FAIL, which Game Creators Club's runner parses) or
+                     many (runSuite: a line each, --parallel, --json); flowFiles turns folders and names into files
   bench/bench.ts     bun run bench → bench-results.json
 extension/           the bx Chrome extension (MV3): manifest.json (key pins the id), src/background.ts
                      (lend/take back, chrome.debugger, CDP forwarding, judge() = what the button says; own
                      tsconfig), src/board.ts + boardWire.ts (the line to Sal Widgets' bx panel), icons/
-fixtures/app/        "TaskBox" test app served by the daemon at /fixture; upload.html (?case=hidden|button|label|late|two)
+fixtures/app/        "TaskBox" test app served by the daemon at /fixture; layout-broken.html and layout-fine.html (bx check); upload.html (?case=hidden|button|label|late|two)
 flows/examples/      canonical user-facing flow examples
 skill/SKILL.md       the Claude Code skill (installed via `bx install-skill`): the everyday loop only
 skill/topics/*.md    `bx help <topic>`: flows, games, record, upload, chrome, setup (a new file is a new topic)
@@ -191,6 +195,11 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
   `status.relaunches`); its old tab ids answer `no_page … lost`.
 - New session command handlers: `runAction(cmd, cmd.tab, perform)` +
   `pageFor(cmd.tab)` — never `ensurePage()` directly.
+- A running daemon keeps the code it started with: a new option or verb reaches a profile after `bx stop`, or once it
+  has idled out. An older daemon ignores an option it doesn't know.
+- `bx check` was tuned on real sites (Wikipedia, GitHub, Stripe, MDN, Tailwind, Hacker News, the board). When it cries
+  wolf, add the pattern to fixtures/app/layout-fine.html first. Another site's failed request, a 4xx to a script and
+  an aborted request never fail it.
 - `bx run`'s "bx/flow" alias rewrites the ENTRY flow file only (Bun onLoad
   hook); a helper module importing "bx/flow" won't resolve. Flows stay
   single-file.

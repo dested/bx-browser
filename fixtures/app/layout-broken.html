@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <title>Broken layout</title>
+    <meta name="viewport" content="width=device-width" />
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 16px; font: 16px sans-serif; }
+      .invoices { width: 640px; }
+      .total { width: 200px; overflow: hidden; white-space: nowrap; }
+      .story { width: 200px; height: 50px; overflow: hidden; }
+      .pay { width: 90px; padding: 4px; background: #06c; color: #fff; white-space: nowrap; }
+    </style>
+  </head>
+  <body>
+    <table class="invoices"><tr><td>Invoice</td><td>Total</td></tr></table>
+    <div class="total">Total due in thirty days from the invoice date</div>
+    <div class="story">One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen</div>
+    <div class="pay">Continue to payment</div>
+    <img src="missing-logo.svg" alt="Logo" />
+    <script>
+      fetch("no-such-api");
+      setTimeout(() => { throw new Error("cart is undefined"); }, 0);
+    </script>
+  </body>
+</html>

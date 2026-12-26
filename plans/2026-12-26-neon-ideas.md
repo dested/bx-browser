@@ -1,6 +1,7 @@
 # What Gemini 4 Neon would do next with bx
 
-Status: active. Asked on 2026-12-26, after its audit of board #1335 (verdict: holds). Neon read the code only; it ran
+Status: done for what Sal approved (ideas 2, 3 and 4, and the first two removals; board #1344). Ideas 5, 6 and 7 wait for
+a yes. Asked on 2026-12-26, after its audit of board #1335 (verdict: holds). Neon read the code only; it ran
 nothing. The verdicts here are Claude's, from running bx. Neon's own report follows, unedited.
 
 ## Its ideas, checked
@@ -8,9 +9,9 @@ nothing. The verdicts here are Claude's, from running bx. Neon's own report foll
 | # | Idea | Verdict |
 |---|---|---|
 | 1 | Failed requests in every action's answer | Already there: a click whose request gets a 500 prints Chrome's console error for it. Only the status-in-one-line form is new |
-| 2 | `open --until / --js / --idle / --then` | Yes. `open` ignores them silently today; fixed sleeps are in 44% of bx turns |
-| 3 | `bx check`: overflow, clipped text, broken images as text | Worth trying. Its second half is a plain yes: a phone screenshot is 1024x2216, 3.5 times a desktop one |
-| 4 | `bx run` for many flows, in parallel, with JSON | Yes, as one runner in place of Game Creators Club's own. Failing on a 404 or a cancelled popup needs `--strict` first |
+| 2 | `open --until / --js / --idle / --then` | **Built.** `open` ignores them silently today; fixed sleeps are in 44% of bx turns |
+| 3 | `bx check`: overflow, clipped text, broken images as text | **Built**, with smaller phone screenshots. Its second half is a plain yes: a phone screenshot is 1024x2216, 3.5 times a desktop one |
+| 4 | `bx run` for many flows, in parallel, with JSON | **Built**, with `--strict`. Yes, as one runner in place of Game Creators Club's own. Failing on a 404 or a cancelled popup needs `--strict` first |
 | 5 | Unknown options are an error | Yes, but it breaks calls that pass ignored ones, so Sal decides. Done for `snap` and `open` where one became a file name or an address |
 | 6 | `--frame` on js, wait, text, snap; `js --out <file>` | Yes |
 | 7 | A `bx.json` per repo: profile, address, ready signal | Later: expiry already handles the profiles |

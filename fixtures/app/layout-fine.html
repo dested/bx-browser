@@ -1,0 +1,51 @@
+<!doctype html>
+<!-- Everything here hides or shortens text on purpose: bx check must stay quiet. -->
+<html lang="en">
+  <head>
+    <title>Fine layout</title>
+    <meta name="viewport" content="width=device-width" />
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 16px; font: 16px sans-serif; }
+      h1 { overflow: hidden; line-height: 1; }
+      .dots { width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .two-lines { display: -webkit-box; width: 160px; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+      .reader { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+      .icon { position: relative; width: 32px; height: 32px; border: 1px solid; }
+      .icon span { position: absolute; top: 20px; white-space: nowrap; clip-path: inset(50%); }
+      .closed { height: 0; overflow: hidden; }
+      .scroller { width: 120px; overflow-x: auto; white-space: nowrap; border: 1px solid; }
+      .slides { width: 200px; overflow: hidden; }
+      .slides div { display: flex; width: 600px; }
+      .slides p { width: 200px; margin: 0; }
+      .fade { height: 30px; overflow: hidden; mask-image: linear-gradient(#000, transparent); }
+    </style>
+  </head>
+  <body>
+    <h1>Heading gyp</h1>
+    <p class="dots">An ellipsis is on purpose here</p>
+    <p class="two-lines">Two lines at most of this, then it stops with dots, as designed by someone who meant it</p>
+    <p class="reader">Words for a screen reader</p>
+    <button class="icon"><span>Log in to your account</span></button>
+    <icon-button>Log out of your account</icon-button>
+    <div class="closed">A closed accordion</div>
+    <div class="scroller">This one scrolls sideways a long way</div>
+    <div class="slides"><div><p>Slide one</p><p>Slide two</p><p>Slide three</p></div></div>
+    <p class="fade">Words that fade away because a read more button sits under them, over several lines of text</p>
+    <div id="late"></div>
+    <script>
+      customElements.define("icon-button", class extends HTMLElement {
+        constructor() {
+          super();
+          this.attachShadow({ mode: "open" }).innerHTML =
+            `<style>button{position:relative;width:32px;height:32px;border:1px solid}
+             span{position:absolute;top:24px;white-space:nowrap;clip-path:inset(50%)}</style><button><span><slot></slot></span></button>`;
+        }
+      });
+      setTimeout(() => {
+        document.getElementById("late").innerHTML = "<h2>Orders</h2>";
+        window.orders = { ready: true };
+      }, 400);
+    </script>
+  </body>
+</html>

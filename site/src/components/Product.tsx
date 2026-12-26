@@ -246,12 +246,12 @@ const MORE: { h: string; p: ReactNode }[] = [
     ),
   },
   {
-    h: "Hand an errand to a cheaper model",
+    h: "Find what broke on a phone",
     p: (
       <>
-        <code>bx agent</code> runs a separate Claude session that drives the same verbs on Haiku, moves up to Sonnet
-        when Haiku fails, and returns a short verdict with its evidence. <code>--budget</code> caps what it can
-        spend. It is the newest and least proven part of bx.
+        <code>bx check --at desktop,phone</code> lays the page out at each size and names what broke, like a
+        table wider than the screen, a label that sticks out of its button, or an image that never loaded. It can't
+        tell you whether the page looks good. That still takes a screenshot.
       </>
     ),
   },

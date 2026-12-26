@@ -7,6 +7,8 @@ import { callerFile, localFile } from "../argv/paths.ts";
 import { parseUploadTarget } from "../argv/target.ts";
 import type {
   ActionResult,
+  CheckResult,
+  OpenResult,
   BxError,
   Cmd,
   ConsoleEntry,
@@ -19,7 +21,8 @@ import type {
   TextResult,
   ViewportResult,
 } from "../protocol.ts";
-import { formatDialog } from "../argv/format.ts";
+import { formatCheck, formatDialog } from "../argv/format.ts";
+import { parseSizes } from "../argv/sizes.ts";
 
 export interface Flow {
   name: string;
@@ -56,10 +59,23 @@ export interface FlowRunEvents {
 
 /** What a step answers a confirm or prompt with; without either it is cancelled. */
 export interface AnswerOptions {
-  /** Press OK. */
+  /** Press OK. `false`: cancelling it is the point, so --strict has nothing to say. */
   accept?: boolean;
   /** Type this into a prompt and press OK. */
   answer?: string;
+}
+
+/** What has to be true of a page before open goes on; all of them, within timeoutMs (10 s). */
+export interface OpenOptions extends AnswerOptions {
+  /** This text shows. */
+  until?: string;
+  /** This expression is truthy. */
+  js?: string;
+  /** The network and the DOM are quiet. */
+  idle?: boolean;
+  timeoutMs?: number;
+  /** The HTTP status the page should answer with; any other fails the step. */
+  status?: number;
 }
 
 type MouseCmd = Extract<Cmd, { cmd: "mouse" }>;
@@ -94,6 +110,11 @@ export interface FlowContextOptions {
    * not paint, and the video would come out blank.
    */
   background?: boolean;
+  /**
+   * Fail on what a flow otherwise only mentions: a page that answers 400 or
+   * more, and a confirm or prompt the step didn't say what to do with.
+   */
+  strict?: boolean;
 }
 
 /** Commands that take a `tab` pin, i.e. everything a flow step sends. */
@@ -164,7 +185,14 @@ export class FlowContext {
       if (!res.ok) throw new FlowStepError(label, res.error);
       const { data } = res;
       if (typeof data === "object" && data !== null && "dialogs" in data && Array.isArray(data.dialogs)) {
-        for (const d of data.dialogs) this.events?.onNote?.(formatDialog(d, "flow"));
+        const said = ("accept" in c && c.accept !== undefined) || ("answer" in c && c.answer !== undefined);
+        for (const d of data.dialogs) {
+          const text = formatDialog(d, "flow");
+          this.events?.onNote?.(text);
+          if (this.opts.strict === true && !said && d.did === "cancelled") {
+            throw new FlowAssertionError(`${text}; { accept: false } if cancelling is right`);
+          }
+        }
       }
       return data;
     } finally {
@@ -202,8 +230,22 @@ export class FlowContext {
     return res.data.filter((e) => errorOf(e) && (e.tab === undefined || e.tab === tab));
   }
 
-  async open(url: string, opts?: AnswerOptions): Promise<void> {
-    await this.step(`open ${url}`, { cmd: "open", url, accept: opts?.accept, answer: opts?.answer });
+  async open(url: string, opts: OpenOptions = {}): Promise<void> {
+    const { status: want, ...rest } = opts;
+    const { status } = await this.step<OpenResult>(`open ${url}`, { cmd: "open", url, ...rest, then: "none" });
+    if (want !== undefined) {
+      if (status !== want) throw new FlowAssertionError(`the page answered HTTP ${status ?? "nothing"}, not ${want}`);
+    } else if (status !== undefined && status >= 400) {
+      if (this.opts.strict === true) throw new FlowAssertionError(`the page answered HTTP ${status}; { status: ${status} } if that's right`);
+      this.events?.onNote?.(`⚠ HTTP ${status}`);
+    }
+  }
+
+  /** Fails when something looks broken: `bx check`, at these sizes ("phone", "1440x900") or the page's own. */
+  async check(...at: string[]): Promise<void> {
+    const label = at.length === 0 ? "check" : `check at ${at.join(", ")}`;
+    const r = await this.step<CheckResult>(label, { cmd: "check", at: at.length === 0 ? undefined : parseSizes(at) });
+    if (!r.ok) throw new FlowAssertionError(formatCheck(r));
   }
 
   async click(target: string, opts?: AnswerOptions): Promise<void> {

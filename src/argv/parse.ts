@@ -1,7 +1,7 @@
 // argv → globals + verb. Shared by the Bun CLI and the daemon's /argv route:
 // node:* only, no Bun APIs, nothing Node's type stripping can't erase.
 
-import { CHROME_PROFILE, DEFAULT_DEADLINE_MS } from "../constants.ts";
+import { CHROME_PROFILE, DEFAULT_DEADLINE_MS, OPEN_WAIT_MS } from "../constants.ts";
 import type { ClientTag, Cmd } from "../protocol.ts";
 import { CliError } from "./errors.ts";
 
@@ -178,7 +178,13 @@ export const LOCAL_VERBS: ReadonlySet<string> = new Set([
 export function deadlineFor(c: Cmd, explicit?: number): number {
   if (explicit !== undefined) return explicit;
   const own = "timeoutMs" in c && typeof c.timeoutMs === "number" ? c.timeoutMs + 5000 : 0;
-  return Math.max(DEFAULT_DEADLINE_MS, own);
+  return Math.max(DEFAULT_DEADLINE_MS, own, openWaitMs(c));
+}
+
+/** open with something to wait for: the wait comes after a page load that has its own 10 s. */
+export function openWaitMs(c: Cmd): number {
+  if (c.cmd !== "open" || (c.until === undefined && c.js === undefined && c.idle !== true)) return 0;
+  return (c.timeoutMs ?? OPEN_WAIT_MS) + DEFAULT_DEADLINE_MS;
 }
 
 /**

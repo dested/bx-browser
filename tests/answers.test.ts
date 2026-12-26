@@ -11,11 +11,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { runFlow } from "../src/flows/runner.ts";
+import { flowFiles, runFlow, runSuite } from "../src/flows/runner.ts";
 import { cmd, ensureDaemon, stopDaemon } from "../src/client.ts";
 import { BUDGET } from "../src/protocol.ts";
 import type {
   ActionResult,
+  CheckResult,
   CmdResult,
   ConsoleEntry,
   EntriesResult,
@@ -175,8 +176,8 @@ test(
   "els shows what a select holds and which row a repeated button is in; opening a sheet is a dialog",
   async () => {
     const { els } = await openAnswers();
-    expect(els.rendered).toContain('combobox "Size" = "Medium"');
-    expect(els.rendered).toContain('button "Edit" in "Beta"');
+    expect(els?.rendered).toContain('combobox "Size" = "Medium"');
+    expect(els?.rendered).toContain('button "Edit" in "Beta"');
     expect(ok(await click("Open sheet"), "open the sheet").delta?.dialog).toBe("opened");
   },
   TIMEOUT,
@@ -218,7 +219,8 @@ test(
 
       const shot = ok(await cmd<SnapResult>(PROFILE, { cmd: "snap" }), "snap");
       expect(shot.width).toBeLessThanOrEqual(BUDGET.SNAP_MAX_WIDTH + 1);
-      expect(shot.width).toBeGreaterThan(1000); // sharp: 390 CSS pixels at up to 3x
+      expect(shot.width).toBeGreaterThan(390); // sharper than the page's own pixels…
+      expect(shot.width * shot.height).toBeLessThan(BUDGET.SNAP_MAX_PIXELS * 1.01); // …and no bigger than a desktop's
       fs.rmSync(shot.path, { force: true });
 
       const created = ok(await cmd<TabsResult>(PROFILE, { cmd: "tabNew", url: answersPage() }), "tabNew").created;
@@ -288,7 +290,7 @@ test(
       <p id="gone" data-testid="gone" hidden>Gone</p>`);
     const passes = async (kind: "visible" | "notVisible", value: string): Promise<boolean> =>
       ok(await cmd<ExpectResult>(PROFILE, { cmd: "expect", kind, value, timeoutMs: 150 }), value).pass;
-    for (const there of ["testid:spinner", "Close", "role:button:Close", "Row", "Loading", "#gone ~ *, div", `@${els.els[0]?.ref}`]) {
+    for (const there of ["testid:spinner", "Close", "role:button:Close", "Row", "Loading", "#gone ~ *, div", `@${els?.els[0]?.ref}`]) {
       expect([there, await passes("visible", there), await passes("notVisible", there)]).toEqual([there, true, false]);
     }
     for (const absent of ["testid:gone", "testid:nope", "Gone", "#gone", "role:dialog", "@99"]) {
@@ -329,6 +331,96 @@ test(
     expect(Number(ok(await cmd<JsResult>(PROFILE, { cmd: "js", expression: frames, tab }), "frames").value)).toBeGreaterThan(15);
     expect(ok(await cmd<TabsResult>(PROFILE, { cmd: "tabs" }), "tabs").pages.find((x) => x.active)?.id).not.toBe(tab);
     ok(await cmd<TabsResult>(PROFILE, { cmd: "tabClose", tab }), "close");
+  },
+  TIMEOUT,
+);
+
+test(
+  "open waits for what it was asked for, and says what the page is when that never comes",
+  async () => {
+    const url = `${fixture}/layout-fine.html`;
+    const until = ok(await cmd<OpenResult>(PROFILE, { cmd: "open", url, until: "Orders", js: "window.orders.ready", then: "text" }), "open --until");
+    expect(until.then?.text?.text).toContain("Orders");
+    expect(until.els).toBeUndefined();
+    expect(ok(await cmd<OpenResult>(PROFILE, { cmd: "open", url, idle: true, then: "none" }), "open --idle").page.title).toBe("Fine layout");
+
+    const missed = await cmd<OpenResult>(PROFILE, { cmd: "open", url: `${fixture}/no-such-page`, until: "Orders", timeoutMs: 200 });
+    if (missed.ok) throw new Error("the text never shows, so open should have failed");
+    expect(missed.error.code).toBe("timeout");
+    expect(missed.error.message).toContain('opened, but "Orders" never showed within 200 ms');
+    expect(missed.error.message).toContain("(⚠ HTTP 404)");
+  },
+  TIMEOUT,
+);
+
+test(
+  "check names what is broken at each size, and leaves alone what is meant to be hidden",
+  async () => {
+    const at = [{ name: "desktop", width: 1280, height: 800 }, { name: "phone", width: 390, height: 844, dpr: 3, touch: true }];
+    const check = async (page: string): Promise<CheckResult> => {
+      ok(await cmd<OpenResult>(PROFILE, { cmd: "open", url: `${fixture}/${page}`, idle: true, then: "none" }), `open ${page}`);
+      return ok(await cmd<CheckResult>(PROFILE, { cmd: "check", at }), `check ${page}`);
+    };
+    const before = ok(await cmd<ViewportResult>(PROFILE, { cmd: "viewport" }), "viewport");
+    const broken = await check("layout-broken.html");
+    expect(broken.ok).toBe(false);
+    expect(broken.sizes.map((s) => s.problems.map((p) => `${p.kind} ${p.where}`))).toEqual([
+      ["cut div.total", "cut div.story", "spill div.pay", "image img"],
+      ["wide table.invoices", "cut div.total", "cut div.story", "spill div.pay", "image img"],
+    ]);
+    expect(broken.problems.map((p) => p.kind).sort()).toEqual(["error", "request"]);
+    expect(broken.problems.find((p) => p.kind === "error")?.text).toBe("cart is undefined");
+    expect(broken.notes.join()).toContain("no-such-api"); // a 404 to a script may be expected
+    expect(ok(await cmd<ViewportResult>(PROFILE, { cmd: "viewport" }), "viewport after")).toEqual(before);
+
+    const fine = await check("layout-fine.html");
+    expect([fine.ok, fine.sizes.flatMap((s) => s.problems)]).toEqual([true, []]);
+  },
+  TIMEOUT,
+);
+
+test(
+  "many flows: a folder or names, side by side, one bad file doesn't stop the rest, --strict fails on what passed by",
+  async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bx-suite-"));
+    const url = answersPage();
+    const write = (name: string, ...body: string[]): void =>
+      fs.writeFileSync(
+        path.join(dir, "flows", `${name}.flow.ts`),
+        [`import { flow } from "bx/flow";`, `export default flow("${name}", async (b) => {`, ...body, `});`].join("\n"),
+      );
+    fs.mkdirSync(path.join(dir, "flows"));
+    write("asks", `await b.open("${url}");`, `await b.click("Remove");`);
+    write("gone", `await b.open("${url}x");`);
+    write("gone-meant", `await b.open("${url}x", { status: 404 });`);
+    write("waits", `await b.open("${fixture}/layout-fine.html", { until: "Orders" });`, `await b.check("phone");`);
+    fs.writeFileSync(path.join(dir, "flows", "syntax.flow.ts"), "export default (");
+
+    const lines: string[] = [];
+    const write0 = process.stdout.write.bind(process.stdout);
+    const suite = async (args: string[], more: { strict?: boolean; parallel?: number }) => {
+      lines.length = 0;
+      process.stdout.write = (chunk: string | Uint8Array) => lines.push(String(chunk)) > 0;
+      try {
+        await runSuite(await flowFiles(args, dir), { profile: PROFILE, json: true, ...more });
+      } finally {
+        process.stdout.write = write0;
+      }
+      const out: { passed: number; failed: number; flows: { name: string; ok: boolean; at?: string; error?: string }[] } = JSON.parse(lines.join(""));
+      return { ...out, ok: (name: string) => out.flows.find((f) => f.name === name)?.ok };
+    };
+    try {
+      const loose = await suite(["flows"], { parallel: 3 });
+      expect([loose.passed, loose.failed, loose.ok("syntax")]).toEqual([4, 1, false]);
+      expect(loose.flows.find((f) => f.name === "syntax")?.at).toBe("load");
+
+      const strict = await suite(["asks", "gone", "gone-meant"], { strict: true });
+      expect([strict.ok("asks"), strict.ok("gone"), strict.ok("gone-meant")]).toEqual([false, false, true]);
+      expect(strict.flows.find((f) => f.name === "asks")?.error).toContain("{ accept: false }");
+      await expect(flowFiles(["nope"], dir)).rejects.toThrow("no flow at");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   },
   TIMEOUT,
 );
