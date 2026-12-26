@@ -45,7 +45,7 @@ internal static partial class Program
     // What the Windows side needs of our environment when bx.exe takes over: WSL passes on only what WSLENV names.
     private static readonly string[] HandedOver =
     [
-        "CLAUDE_CODE_SESSION_ID", "BX_WSL", "BX_TIMING", "BX_GPU", "BX_CHROME_ARGS", "BX_IDLE_MINUTES", "BX_SNAP_DAYS", "BX_CHROME_PORT",
+        "CLAUDE_CODE_SESSION_ID", "BX_WSL", "BX_TIMING", "BX_GPU", "BX_CHROME_ARGS", "BX_IDLE_MINUTES", "BX_SNAP_DAYS", "BX_PROFILE_DAYS", "BX_CHROME_PORT",
     ];
 
     private const int FallbackCode = -1;

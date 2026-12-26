@@ -1,6 +1,6 @@
 # bx — cliffnotes
 
-Last updated: 2026-12-16
+Last updated: 2026-12-25
 
 Purpose-built browser automation for Claude Code. A per-profile **daemon**
 (runs under **Node** — not Bun; see decisions.md) holds one real Chrome via
@@ -23,7 +23,8 @@ src/
     verbs.ts         every daemon verb: args → Cmd → result → stdout/stderr/exit (VerbIO)
     serve.ts         daemon POST /argv: whole command line in, CLI bytes out, or {fallback}
     format.ts        human renderers (actions, els, status, console/net, tabs)
-    paths.ts         localFile: a typed path → one this OS opens (/w, /mnt/c, \\wsl.localhost, both directions)
+    paths.ts         localFile / callerFile: a typed path → one this OS opens (/w, /mnt/c, \\wsl.localhost, both
+                     directions); pathsForCaller: result paths back in a WSL caller's own form
     target.ts        parseTarget; envelope.ts response check; usage.ts USAGE; errors.ts CliError
   maintenance.ts     bx doctor / bx gc (Bun side; dry run unless --fix / --yes; never follows links)
   chromeInstall.ts   bx chrome install: Bun.build of extension/ into ~/.bx/extension
@@ -37,7 +38,10 @@ src/
     orphans.ts       orphan Chrome per profile, profile-lock clearing, snap pruning
     actionLog.ts     the action log, capped at the newest 1000 entries; absolute indexes, held during a recording
     debug.ts         /debug: Journal of every /cmd (in flight, last 200, totals, clients), process + loop counters, gc, heap snapshot
-    journalFile.ts   the command log on disk: ~/.bx/journal/<day>.jsonl, every finished command, 30 days
+    journalFile.ts   the command log on disk: ~/.bx/journal/<day>.jsonl, every finished command, repeats within a
+                     minute counted; 30 days, 50 MB a day (then only failures and --chrome), 500 MB in all
+    expiry.ts        profiles that go away: bx.json stamp on a new one, the sweep 30 s after a daemon starts, keep
+    input.ts         did the page get the click or key? performance.eventCounts before and after, resend, then error
     hideWindows.ts   forces windowsHide on every child_process.spawn (imported first; stops ffmpeg console windows)
     upload.ts        bx upload: file checks, finding the (hidden) file input behind a target, what it received
     distill.ts       els in-page scan: shadow DOM, same-origin iframes, modals, --diff, --clickables
@@ -71,12 +75,18 @@ extension/           the bx Chrome extension (MV3): manifest.json (key pins the 
                      tsconfig), src/board.ts + boardWire.ts (the line to Sal Widgets' bx panel), icons/
 fixtures/app/        "TaskBox" test app served by the daemon at /fixture; upload.html (?case=hidden|button|label|late|two)
 flows/examples/      canonical user-facing flow examples
-skill/SKILL.md       the Claude Code skill (installed via `bx install-skill`)
+skill/SKILL.md       the Claude Code skill (installed via `bx install-skill`): the everyday loop only
+skill/topics/*.md    `bx help <topic>`: flows, games, record, upload, chrome, agent, setup (a new file is a new topic)
 scripts/build-harness.ts  Bun.build bundle of harness.ts (+ self-heals dep dist)
-scripts/build-frontdoor.ts  dotnet publish → dist/bx.exe (no build servers: no console windows)
-dotnet/bx/           bx.exe: NativeAOT front door (Program.cs). Posts argv to /argv;
-                     runs `bun src/cli.ts` for LOCAL_VERBS, no daemon, or {fallback}
+scripts/build-frontdoor.ts  on Windows: dotnet publish → dist/bx.exe (no build servers: no console windows); in
+                     WSL: the same source in the .NET SDK container → dist/linux/bx, and ~/.bx/windows-home
+dotnet/bx/           the NativeAOT front door (Program.cs), one source for both. Posts argv to /argv; for
+                     LOCAL_VERBS, no daemon, or {fallback} it runs `bun src/cli.ts` (in WSL: execs bx.exe)
 tests/smoke.test.ts  live daemon suite (bun test), profile "bxtest"
+tests/answers.test.ts  what bx says: popups, HTTP errors, page-scoped console/net, cut text, rows and values,
+                     viewport, b.until (live daemon, profile "bxtest-answers", fixtures/app/answers.html)
+tests/wsl.test.ts    BX_WSL_LIVE=<p>, in WSL: dist/linux/bx against a Windows daemon (paths, stdin, exits, session)
+tests/journal.test.ts  the command log: repeats, caps, old days (no browser)
 tests/flows.test.ts  synthesis + bx/flow-alias unit tests (no browser)
 tests/record.test.ts recording unit tests; BX_RECORD_LIVE=<p> adds live start/mark/save/follow/mp4
 tests/screencast.test.ts  frame pacing, ring caps (no browser)
@@ -111,7 +121,7 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
 
 | Want to change… | Edit |
 | --- | --- |
-| A command's wire shape / add a verb | protocol.ts, then session.ts (impl), cli.ts (parse+print), skill/SKILL.md |
+| A command's wire shape / add a verb | protocol.ts, then session.ts (impl), argv/verbs.ts (parse+print), argv/usage.ts, skill/ |
 | Element list contents/format | daemon/distill.ts |
 | Target matching order | daemon/resolve.ts + the Targets comment in protocol.ts |
 | Post-action settle / deltas | daemon/session.ts settle(), runAction |
@@ -119,6 +129,10 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
 | A verb's flags, Cmd mapping or human output | argv/verbs.ts (+ format.ts); the CLI and bx.exe both pick it up |
 | Which verbs bx.exe hands to bun | LOCAL_VERBS in argv/parse.ts AND LocalVerbs in dotnet/bx/Program.cs |
 | Agent prices / model ids | agent/pricing.ts (bump PRICES_CHECKED) |
+| How long profiles last | daemon/expiry.ts |
+| What `console`/`net` count as "this page" | daemon/observe.ts DocTracker, queryConsole/queryNet |
+| What becomes of a popup | daemon/session.ts onDialog/withDialogs, argv/format.ts formatDialog |
+| Page size | daemon/session.ts viewport/applyView; presets in argv/verbs.ts |
 | Upload: which input a target means | daemon/upload.ts + session.ts uploadTarget() |
 | Output budgets | protocol.ts BUDGET |
 | Agent behavior/system prompt | agent/driver.ts |
@@ -140,8 +154,17 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
 ## Gotchas
 
 - ⚠ Every daemon on the machine runs straight from this tree, so a half-finished edit under `src/` stops other
-  sessions' daemons from starting (2026-12-16: "does not provide an export named JOURNAL_DIR"; Bakeoff hit it).
-  Change an export and its users in one go, and keep `bun run typecheck` green between edits.
+  sessions' daemons from starting (2026-12-16: "does not provide an export named JOURNAL_DIR"; Bakeoff hit it;
+  2026-12-25: an undefined name, for about a minute). Make a multi-file change with one script that typechecks and
+  puts `src/` back when it's red.
+- `console` and `net` answer for the document on screen (`page: true` on the wire) and count what they left out. The
+  wire default without `page` is still everything, which is what flows use.
+- Popups are cancelled unless the command says `--accept` or `--answer`, and every one is reported on the command it
+  opened under. Under --chrome, one on Sal's own tab is left for him.
+- In WSL, `bx` (dist/linux/bx) sends its cwd and paths in Linux form plus `wsl: <distro>`; the daemon translates both
+  ways (argv/paths.ts). A verb that takes a file must go through `callerFile`, and one that prints a path must be in
+  `pathsForCaller`. A new `BX_*` variable the Windows side reads goes in `HandedOver` in Program.cs.
+- A new profile gets a `bx.json` stamp and expires; one without a stamp never does. Don't stamp existing profiles.
 - **One tree, two OSes (since 2026-11-04).** `W:\code\bx` is the only copy; Windows runs it through
   `\\wsl.localhost\sal\w\code\bx` links (bun global link, `W:\code\bx\dist` on the user PATH), so `node_modules` holds every
   platform's packages. Reinstall from scratch with `bun install --os='*' --cpu='*'`; never `bun install`
@@ -183,9 +206,9 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
   single-file.
 - Git Bash mangles `/`-leading args (MSYS path conversion); cli.ts repairs
   exact-EXEPATH prefixes in main(). Belt-and-braces: MSYS_NO_PATHCONV=1.
-- Rare under load: Chrome accepts a click (Playwright reports success) but no
-  DOM event fires; vanishes on re-run (upload through a button then says "no file chooser opened"; more in verify.md). Re-run a burst of click-flavored smoke
-  failures before believing them.
+- For minutes at a time Chrome can acknowledge a click or key the page is never sent (verify.md has the history).
+  daemon/input.ts notices, sends it again and fails with "Chrome took the click 3 times". It can't tell for a point
+  inside an iframe, nor for drags. A burst of click-flavoured smoke failures that says none of that is a real one.
 - `click` is Playwright `locator.click()` — a **trusted** CDP click
   (`isTrusted=true`), NOT a synthetic `dispatchEvent`/`el.click()` (the only
   synthetic dispatch is the pointer-drag helper at session.ts ~786, which `click`
@@ -239,7 +262,7 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
 - Launch prefs (`--headless`, `--gpu`, `--sound`, `--chrome-arg`, `BX_GPU`, `BX_CHROME_ARGS`) apply only when a
   command STARTS the daemon (client.ts launchArgs → daemon argv → Session). A running daemon keeps its
   own; a different `--gpu` gets a stderr note. `--gpu` re-resolves the adapter LUID on every launch,
-  self-heal included. From WSL, env vars reach bx.exe only through WSLENV; prefer the flags.
+  self-heal included. In WSL, `bx` hands them to bx.exe; a hand-typed `bx.exe` gets only what WSLENV names.
 - `bx tab close --all` reopens one blank tab after closing every page — closing
   the last page of a persistent context can take the browser (and the daemon's
   usable context) down with it, so the blank keeps the context alive. Don't drop

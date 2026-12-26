@@ -2,6 +2,53 @@
 
 Newest first. Append-only; supersede, never delete.
 
+## 2026-12-25 — The skill teaches driving by hand; `bx agent` is a help topic
+
+**Why:** In the 6.6 weeks the third evaluation measured, agents ran 10,056 turns by hand and 37 through `bx agent`, 12
+of which failed, while the skill opened with "`bx agent` is the default". It now covers open, act, read the answer, look
+only when the question is visual; the rest is `bx help <topic>`. `bx agent` is frozen: fixes only.
+Supersedes the "Haiku drives" half of 2026-08-06 (model tiers).
+**Rejected:** removing `bx agent` (it works, and `--save` writes flows); topics inside the skill folder only (the
+installed skill is one copied file, and `bx help` works everywhere bx does).
+
+## 2026-12-25 — Profiles bx creates expire after 14 unused days; older ones are Sal's to delete
+
+**Why:** Agents name a profile per task and never return: 834 profiles, 86 GB, 698 of them untouched for two weeks. A
+stamp written when bx makes the folder says it is bx's to delete. Anything from before has no stamp, because it may
+hold a login Sal cares about, so it only goes through `bx gc --yes`. A folder is moved out before it is deleted:
+Windows refuses the move while anything has it open. `bx profiles keep <name>` opts out.
+**Rejected:** expiring by age alone (would have taken 698 profiles unseen); temporary profiles behind a flag (nobody
+would pass it).
+
+## 2026-12-25 — The command log counts repeats and has a ceiling
+
+**Why:** One project's polling flows wrote 160 MB a day, about 94% of it the same command again. A repeat within a
+minute is held and written once with a `count`, before whatever follows it, so the order in the file still holds. That
+leaves about a quarter of the bytes. Past 50 MB a day only failures are written, past 500 MB in all the oldest days go.
+Sal's own Chrome is exempt from all of it: that log is there so he can see every command.
+**Rejected:** sampling (loses failures); dropping `js` and `wait` (they are how agents verify).
+
+## 2026-12-25 — WSL gets its own native front door, from the same source
+
+**Why:** `bx.exe` through WSL interop cost 116 ms a call idle. On a busy machine, side by side, it took 381 ms against 52 ms
+for the Linux build. It also lost the Claude session id. The Linux build reads the Windows run files, posts
+to the same daemons over the shared localhost, and lets the daemon translate paths, since only that side knows which
+results hold them. What it can't serve it becomes (`exec`) bx.exe for, so stdio, signals and exit codes need no relay.
+Output goes to `dist/linux/`, because Git Bash would pick a `dist/bx` over `dist/bx.exe`.
+**Rejected:** a shell alias with WSLENV (fixes the session id, not the speed or the paths); daemons in WSL (no Chrome
+there, no GPU to speak of).
+
+## 2026-12-25 — bx says what went wrong: popups, HTTP errors, this page's console, dropped input
+
+**Why:** Agents report fixes as verified on the strength of bx's output, and it said ✓ over a cancelled confirm, a 404, a
+click Chrome never delivered, and another page's errors. `console` and `net` now mean the page on screen; `--all` is
+the old view, and both say how much they left out. Popups are still cancelled by default, since that is the safe
+answer, but the result says so and names `--accept`. A 404 is a warning with exit 0: the page did open. Dropped input is
+detected by `performance.eventCounts`, which counts what the document was sent whatever its listeners do. An event that
+was never sent can be sent again without a double click.
+**Rejected:** accepting popups by default (deletes things); waiting for an answer to a popup (hangs the flow that didn't
+expect one); a capture listener to detect input (a page's own listener can swallow the event first).
+
 ## 2026-12-16 — `upload` passes paths to Chrome, falls back to the page's only file input, and isn't an agent tool
 
 **Why:** The files are 200 MB videos, so Chrome opens them itself (DOM.setFileInputFiles) in every mode. Real upload

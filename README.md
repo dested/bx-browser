@@ -21,8 +21,8 @@ Four principles:
   schemas sitting in context. A skill teaches the model the verbs.
 - **Deterministic replay.** Flows are typed TS artifacts; re-running one costs
   zero model tokens and doubles as a regression test.
-- **Cheap model drives, expensive model reads the report.** Haiku (escalating
-  once to Sonnet) does the clicking; your main session gets a ~300-token verdict.
+- **Answers you can report from.** A popup that was cancelled, a page that
+  answered 404, text that was cut, a click that never landed: bx says so.
 - **Text-first observation, pixels at checkpoints.** Distilled element lists with
   a hard token cap; screenshots only when the judgment is visual.
 
@@ -242,9 +242,10 @@ transcript, so the report reads as a narrated walkthrough.
 bx install-skill   # copies skill/SKILL.md to ~/.claude/skills/bx
 ```
 
-The skill teaches the verbs, the target syntax, and — importantly — when to
-delegate to `bx agent` instead of driving step by step. It costs a few hundred
-tokens only when triggered, where an MCP server's tool schemas are resident in
+The skill teaches the loop: open, act, read the answer, look at pixels only when
+the question is visual. Everything rarer has a page of its own: `bx help flows`,
+`games`, `record`, `upload`, `chrome`, `agent` and `setup`. It costs about 1,500
+tokens, only when triggered, where an MCP server's tool schemas are resident in
 every context regardless of whether the browser is ever touched.
 
 ## Profiles and the daemon
@@ -258,7 +259,14 @@ running, `bx profiles` lists them, `bx stop` shuts the current one down.
 | `~/.bx/profiles/<name>/` | Chrome user-data-dir — cookies, logins, extensions |
 | `~/.bx/run/<name>.json` | port + auth token for the live daemon; deleted on exit |
 | `~/.bx/logs/<name>.log` | daemon stdout/stderr |
-| `~/.bx/snaps/` | screenshots from `bx snap` |
+| `~/.bx/snaps/` | screenshots from `bx snap`, kept 7 days (`BX_SNAP_DAYS`) |
+| `~/.bx/journal/<day>.jsonl` | every command, 30 days, 500 MB at most; repeats are counted, not listed |
+
+A profile bx creates is deleted, logins included, after 14 days without use.
+`bx profiles keep <name>` prevents that and `BX_PROFILE_DAYS=0` turns it off.
+
+`bx viewport phone` (or `tablet`, `desktop`, `1440x900 --dpr 2`) sets the page's
+size for the tab and the ones opened after it.
 
 Add `--headless` for CI (decided per daemon, at start), `--json` for machine
 output (includes an `ms` wall-time field), `--timeout <ms>` to override the
@@ -267,6 +275,17 @@ each command's wall time to stderr. `bx help` prints the full verb list.
 
 Artifacts: `flows/*.flow.ts` are project files — commit them like tests.
 `recordings/` is bulky — add it to your project's `.gitignore`.
+
+## The native front door
+
+`bun run build:frontdoor` builds a small native `bx` that starts in a few
+milliseconds instead of Bun's 70: `dist/bx.exe` on Windows (needs the .NET 10 SDK
+and the C++ build tools), `dist/linux/bx` on Linux (needs docker). Put it first
+on your PATH. It prints exactly what the Bun CLI prints and hands it whatever it
+can't serve itself.
+
+In WSL the Linux one drives the browsers on the Windows side. It takes and prints
+Linux paths. Build both, since it hands over to `dist/bx.exe`.
 
 ## Windows / Git Bash
 

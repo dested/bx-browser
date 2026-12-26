@@ -12,7 +12,10 @@
 - **[medium] Smoke suite:** `bun test tests/smoke.test.ts` — 24 tests, ~30s,
   boots a headless daemon on profile "bxtest", drives the fixture app.
   Run after touching daemon/, cli, client, or flows. Needs an installed Chrome, which WSL doesn't have: run it
-  (and tests/resolve.test.ts) from Windows, `powershell.exe -NoProfile -c "cd W:\code\bx; bun test tests/smoke.test.ts"`.
+  (and tests/resolve.test.ts, tests/answers.test.ts) from Windows, `powershell.exe -NoProfile -c "cd W:\code\bx; bun test tests/smoke.test.ts"`.
+  Each has its own profile, so run the three side by side.
+- **[medium] What bx says:** `bun test tests/answers.test.ts` — 9 tests, ~20 s. After touching anything an agent reads.
+- **[cheap] bx in WSL:** `bun run build:frontdoor` in WSL, then `BX_WSL_LIVE=<p> bun test tests/wsl.test.ts`.
 - **[medium] Bench:** `bun run bench` — writes bench-results.json; compare
   cold start (~0.7s) and els economics against the committed baseline.
 - **[heavy — ask first] Agent bench:** `bun run bench -- --agent` (or
@@ -37,7 +40,8 @@
   ~/.bx/logs/chrome.log, since it would mean bx answered one of Sal's dialogs. On the same evening "upload hands Chrome the paths" and
   that dialog test failed together four times in a row (22:24 to 22:27), then passed 16 of 16: the click was acknowledged by
   Chrome but the page saw no event at all, not even pointerdown. Not the cause: the tab being behind another, an
-  upload or navigation just before, the chooser interception, the fast click. Traces: W:\junk\bx\chrome-flake. Loads the extension into
+  upload or navigation just before, the chooser interception, the fast click. Traces: W:\junk\bx\chrome-flake.
+  On 2026-12-25 the smoke suite failed the same way four runs in a row, then passed. bx now detects it (daemon/input.ts). Loads the extension into
   Playwright's Chromium, lends its window, drives it through a real `chrome` daemon on relay port 7381.
   Needs `~/.cache/ms-playwright/chromium-*` (full Chromium); skips without it. Run after touching
   daemon/relay.ts, relayWire.ts or extension/. `BX_RELAY_LOG=1` traces every relayed command into
@@ -45,6 +49,7 @@
   window, then `bx --chrome status` lists the extension and lent window.
 - **[cheap] bx.exe parity:** `bun run build:frontdoor`, then
   `BX_PARITY_PROFILE=<p> bun test tests/argv.test.ts` — 0 diffs between
-  `dist\bx.exe` and `bun src/cli.ts` (human and --json).
+  `dist\bx.exe` and `bun src/cli.ts` (human and --json). In parts, side by side: `BX_PARITY_PART=1/3` (2/3, 3/3),
+  a profile each. A profile's daemon must be stopped before its next run.
 
 Test account (fixture only): demo@taskbox.test / hunter2.

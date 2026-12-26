@@ -1,7 +1,7 @@
 # bx evaluation, third pass (Opus 5.6)
 
 - **Date:** 2026-12-25
-- **Status:** active (advice only; no bx source changed; waiting on Sal's go)
+- **Status:** done (Sal approved the five fixes the same day; built, see "What was built")
 - **Type:** analysis
 - **Board:** https://board.localhost/t/1329
 - **Earlier runs:** `W:\code\bx\plans\2026-11-09-bx-evaluation-report.md`, `W:\code\bx\plans\2026-11-09-bx-evaluation-fable-report.md`
@@ -125,3 +125,14 @@ hand-written browser launches should fall well below 11 per 100 bx turns.
 - Turn counts come from pattern-matching shell commands; two looser versions gave 6,304 and 15,532 before the definitive cut gave 10,056.
 - Dollars are list prices on cache reads only.
 - No model was run with fixed output to show that it verifies better.
+
+## What was built (2026-12-25, board https://board.localhost/t/1335)
+
+Items 1 to 6 above, except running daemons from an installed copy, which Sal wasn't asked about. Commits `1100314`,
+`105465a`, `d09595e` and the one that adds this section. Reasons are in `W:\code\bx\decisions.md`.
+
+- Found on the way: for minutes at a time Chrome acknowledges clicks the page is never sent. bx reported those as done.
+  It now sends them again, and fails if they still don't land.
+- No existing profile was deleted. `bx gc` lists them.
+- Left alone: `bx open` ignores options it doesn't know, `--then` included. Game Creators Club still polls with its own
+  loops instead of `b.until`.
