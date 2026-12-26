@@ -580,6 +580,8 @@ async function shutdown(reason: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   log(`shutting down: ${reason}`);
+  // Before Chrome goes, which can take a while or hang, and again for what finished meanwhile.
+  journalFile.flush();
   await session.close();
   await unlink(runFile).catch(() => undefined);
   journalFile.flush();
