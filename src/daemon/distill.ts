@@ -14,6 +14,7 @@
 // `bxPage` runs in the page as source: it must not reference anything outside
 // its own body (types are fine, they are erased).
 
+import { renderEl } from "../argv/format.ts";
 import { BUDGET, type El, type ElsResult } from "../protocol.ts";
 
 /** What a target asks the page to score. */
@@ -437,6 +438,83 @@ export function bxPage(op: PageOp): PageOut {
     return state;
   };
 
+  /** What a field holds now. Secrets show only that they are filled in. */
+  const valueOf = (el: Element, name: string): string | undefined => {
+    let raw = "";
+    if (isTag(el, "select")) {
+      raw = Array.from(el.selectedOptions, (o) => o.label || o.text).join(", ");
+    } else if (isTag(el, "textarea")) {
+      raw = el.value;
+    } else if (isTag(el, "input")) {
+      if (/^(checkbox|radio|submit|button|reset|image)$/.test(el.type)) return undefined;
+      const secret = el.type === "password" || /\b(cc-(number|csc|exp)|one-time-code|(current|new)-password)/.test(el.autocomplete);
+      if (secret) return el.value === "" ? undefined : "•••";
+      raw = el.type === "file" ? Array.from(el.files ?? [], (f) => f.name).join(", ") : el.value;
+    } else if (roleOf(el) === "combobox" || (el.localName === "button" && el.getAttribute("aria-haspopup") === "listbox")) {
+      raw = textIn(el, false);
+      // A dropdown named by its own text already shows it.
+      if (squash(raw) === name) return undefined;
+    } else {
+      return undefined;
+    }
+    const value = squash(raw.slice(0, TEXT_CAP));
+    if (value === "") return undefined;
+    return value.length > 60 ? `${value.slice(0, 59)}…` : value;
+  };
+
+  /** The words that tell one row or card from the next: its heading, else its first text. */
+  const rowText = (row: Element, el: Element): string => {
+    const cut = (s: string): string => (s.length > 40 ? `${s.slice(0, 39)}…` : s);
+    for (const h of Array.from(row.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]'))) {
+      const t = el.contains(h) ? "" : textIn(h, true);
+      if (t !== "" && h.checkVisibility()) return cut(t);
+    }
+    const walker = row.ownerDocument.createTreeWalker(row, 4); // NodeFilter.SHOW_TEXT
+    let out = "";
+    for (let t = walker.nextNode(); t !== null; t = walker.nextNode()) {
+      const parent = t.parentElement;
+      const text = squash(t.nodeValue ?? "");
+      if (parent === null || text === "" || el.contains(parent) || SKIP_TEXT.has(parent.localName)) continue;
+      if (!parent.checkVisibility()) continue;
+      out = squash(`${out} ${text}`);
+      // "#", "1." and the like don't say much on their own.
+      if (/[\p{L}\p{N}]{2}/u.test(out)) break;
+    }
+    return cut(out);
+  };
+
+  /**
+   * Elements that read the same (three "Edit" buttons) get the row or card each
+   * one sits in: the largest ancestor holding only that one of them.
+   */
+  const addRows = (els: El[], nodes: Element[]): void => {
+    const groups = new Map<string, number[]>();
+    els.forEach((e, i) => {
+      const key = `${e.role}\u0000${e.name}`;
+      groups.set(key, [...(groups.get(key) ?? []), i]);
+    });
+    for (const group of groups.values()) {
+      if (group.length < 2 || group.length > 500) continue;
+      const holds = new Map<Element, number>();
+      for (const i of group) {
+        for (let n = nodes[i]?.parentElement ?? null; n !== null; n = n.parentElement) holds.set(n, (holds.get(n) ?? 0) + 1);
+      }
+      const rows = group.map((i): string => {
+        const el = nodes[i];
+        let row: Element | null = null;
+        for (let n = el?.parentElement ?? null; n !== null && holds.get(n) === 1; n = n.parentElement) row = n;
+        return el === undefined || row === null ? "" : rowText(row, el);
+      });
+      // The same words on every one tell nothing apart.
+      if (new Set(rows).size < 2) continue;
+      group.forEach((i, k) => {
+        const el = els[i];
+        const row = rows[k];
+        if (el !== undefined && row !== undefined && row !== "") el.within = row;
+      });
+    }
+  };
+
   const toEl = (it: Item, name: string, role?: string): El => {
     const frames = frameIdsOf(it.root);
     const out: El = {
@@ -451,10 +529,11 @@ export function bxPage(op: PageOp): PageOut {
     if (it.el.id) out.id = it.el.id;
     if (it.root.frameLabel !== undefined) out.frame = it.root.frameLabel;
     if (it.inDialog) out.dialog = true;
+    const value = valueOf(it.el, out.name);
+    if (value !== undefined) out.value = value;
     return out;
   };
 
-  /** Dialog first, then the viewport top to bottom, then the rest in document order. */
   /** Reading order: visual rows (vertical centers within half the shorter height) top to bottom, each left to right. */
   const reading = <T extends Item>(items: T[]): T[] => {
     const byCenter = [...items].sort((a, b) => a.top + a.height / 2 - (b.top + b.height / 2));
@@ -517,6 +596,7 @@ export function bxPage(op: PageOp): PageOut {
       }
     }
     const els: El[] = [];
+    const nodes: Element[] = [];
     let skipped = 0;
     const all = ordered(items);
     for (const it of all) {
@@ -537,7 +617,9 @@ export function bxPage(op: PageOp): PageOut {
         }
       }
       els.push(toEl(it, name, role));
+      nodes.push(it.el);
     }
+    addRows(els, nodes);
     // Unprocessed elements are counted as listable: an estimate, never an undercount of what was shown.
     const total = op.filter ? els.length : all.length - skipped;
     return { kind: "scan", next: reg.next, els, total };
@@ -610,14 +692,17 @@ export function bxPage(op: PageOp): PageOut {
 
   const nearOf = (words: string[]): El[] => {
     const out: El[] = [];
+    const nodes: Element[] = [];
     if (words.length === 0) return out;
     for (const it of ordered(candidates())) {
       const names = namesOf(it.el);
       const hay = `${names.join(" ")} ${it.el.getAttribute("data-testid") ?? ""} ${it.el.id}`.toLowerCase();
       if (!words.some((w) => hay.includes(w))) continue;
       out.push(toEl(it, names[0] ?? ""));
+      nodes.push(it.el);
       if (out.length >= 5) break;
     }
+    addRows(out, nodes);
     return out;
   };
 
@@ -716,38 +801,28 @@ export function bxPage(op: PageOp): PageOut {
     .filter((s, _, all) => !all.some((o) => o !== s && composedContains(s.el, o.el)));
   const winner = tied[0];
   if (winner !== undefined && (tied.length === 1 || op.first)) return found(winner.el, frameIdsOf(winner.root));
-  return {
-    kind: "resolve",
-    next: reg.next,
-    result: { status: "ambiguous", tied: tied.slice(0, 10).map((s) => toEl(s, namesOf(s.el)[0] ?? "")) },
-  };
+  const shown = tied.slice(0, 10);
+  const candidatesShown = shown.map((s) => toEl(s, namesOf(s.el)[0] ?? ""));
+  addRows(candidatesShown, shown.map((s) => s.el));
+  return { kind: "resolve", next: reg.next, result: { status: "ambiguous", tied: candidatesShown } };
 }
 
 // ---------------------------------------------------------------------------
 // Rendering (daemon side)
 // ---------------------------------------------------------------------------
 
-function renderLine(el: El): string {
-  const label = el.name ? `"${el.name}"` : el.testid ? `{${el.testid}}` : el.id ? `#${el.id}` : `<${el.tag}>`;
-  const marks = [...el.state];
-  if (el.dialog) marks.push("dialog");
-  if (el.frame !== undefined) marks.push(`frame "${el.frame}"`);
-  const suffix = marks.length > 0 ? ` (${marks.join(", ")})` : "";
-  return `[${el.ref}] ${el.role} ${label}${suffix}`;
-}
-
 /** Character-budgeted fit: keeps as many leading elements as the budget allows. */
 function fit(els: El[], budget: number): { kept: El[]; text: string } {
   const kept: El[] = [];
   let length = 0;
   for (const el of els) {
-    const line = renderLine(el);
+    const line = renderEl(el);
     const cost = kept.length === 0 ? line.length : line.length + 1;
     if (kept.length > 0 && length + cost > budget) break;
     kept.push(el);
     length += cost;
   }
-  return { kept, text: kept.map(renderLine).join("\n") };
+  return { kept, text: kept.map(renderEl).join("\n") };
 }
 
 const MORE_LINE_RESERVE = 64;
@@ -761,28 +836,32 @@ export interface ElsDiff {
 /**
  * Budgets `els` (already ordered and filtered in-page) into the rendered list.
  * `total` is how many elements the listing could have shown; with a diff, the
- * list holds only added + changed and a summary line closes it.
+ * list holds only added + changed and a summary line closes it. `all` lists
+ * every element, a page at a time, from element number `from`.
  */
 export function renderList(
   els: El[],
   total: number,
-  opts: { all?: boolean; diff?: ElsDiff },
+  opts: { all?: boolean; from?: number; diff?: ElsDiff },
 ): Omit<ElsResult, "generation"> {
-  const capped = opts.all || opts.diff ? els : els.slice(0, BUDGET.ELS_MAX_ELEMENTS);
-  const reserve = opts.diff ? MORE_LINE_RESERVE : 0;
-  let { kept, text } = fit(capped, BUDGET.ELS_MAX_CHARS - reserve);
+  const paged = opts.all === true && opts.diff === undefined;
+  const from = paged ? Math.min(opts.from ?? 0, els.length) : 0;
+  const capped = opts.all || opts.diff ? els.slice(from) : els.slice(0, BUDGET.ELS_MAX_ELEMENTS);
+  const budget = (paged ? BUDGET.ELS_ALL_MAX_CHARS : BUDGET.ELS_MAX_CHARS) - (opts.diff ? MORE_LINE_RESERVE : 0);
+  let { kept, text } = fit(capped, budget);
   const known = Math.max(total, els.length);
-  let truncated = kept.length < known;
+  let truncated = from + kept.length < known;
   if (truncated) {
     // Re-fit leaving room for the trailing "+N more" line.
-    ({ kept, text } = fit(capped, BUDGET.ELS_MAX_CHARS - reserve - MORE_LINE_RESERVE));
-    truncated = kept.length < known;
+    ({ kept, text } = fit(capped, budget - MORE_LINE_RESERVE));
+    truncated = from + kept.length < known;
   }
   const lines = text ? [text] : [];
   if (truncated) {
-    const hint = opts.all ? "use --filter <text>" : "use --all or --filter <text>";
-    lines.push(`(+${known - kept.length} more — ${hint})`);
+    const hint = paged ? `--all --from ${from + kept.length}` : "--all";
+    lines.push(`(+${known - from - kept.length} more: ${hint}, or --filter <text>)`);
   }
+  if (from > 0 && kept.length === 0) lines.push(`(nothing from ${opts.from ?? 0} on: ${known} in all)`);
   if (opts.diff) {
     const { added, removed, changed } = opts.diff;
     if (added === 0 && changed === 0 && removed.length === 0) {
@@ -793,6 +872,7 @@ export function renderList(
     }
   }
   const result: Omit<ElsResult, "generation"> = { els: kept, total: known, truncated, rendered: lines.join("\n") };
+  if (from > 0) result.from = from;
   if (opts.diff) result.diff = opts.diff;
   return result;
 }

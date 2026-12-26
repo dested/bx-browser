@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Answers</title>
+<!-- What a verifier must not be misled by: popups, a dialog outside <main>, long text,
+     repeated buttons, field values. Driven by tests/smoke.test.ts. -->
+<style>
+  body { font: 16px sans-serif; margin: 16px; }
+  #sheet { position: fixed; inset: 20% 10%; padding: 16px; background: #fff; border: 2px solid; }
+  #narrow { display: none; }
+  @media (max-width: 500px) { #narrow { display: block; } #wide { display: none; } }
+</style>
+<main>
+  <h1>Answers</h1>
+  <p id="out">nothing yet</p>
+  <p id="wide">wide layout</p>
+  <p id="narrow">narrow layout</p>
+  <button onclick="out.textContent = confirm('Delete Alpha?') ? 'deleted' : 'kept'">Remove</button>
+  <button onclick="out.textContent = 'hello ' + prompt('Your name?', 'nobody')">Rename</button>
+  <button onclick="alert('Saved'); out.textContent = 'saved'">Notify</button>
+  <button onclick="setTimeout(() => alert('Too late'), 1500)">Later</button>
+  <button onclick="sheet.hidden = false">Open sheet</button>
+  <button onclick="long.textContent = 'word '.repeat(4000) + 'the end'">Fill</button>
+  <button onclick="location.href = '/fixture/no-such-page'">Broken link</button>
+  <button onclick="setTimeout(() => (window.ready = { score: 7 }), 400)">Get ready</button>
+  <label>Size <select><option>Small</option><option selected>Medium</option></select></label>
+  <table>
+    <tr><td>Alpha</td><td><button>Edit</button></td></tr>
+    <tr><td>Beta</td><td><button>Edit</button></td></tr>
+  </table>
+  <p id="long"></p>
+</main>
+<div id="sheet" role="dialog" hidden>
+  <h2>Sheet</h2>
+  <p>Only in the sheet</p>
+  <button onclick="sheet.hidden = true">Close</button>
+</div>

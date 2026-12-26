@@ -22,6 +22,8 @@ const ElSchema = z.object({
   id: z.string().optional(),
   frame: z.string().optional(),
   dialog: z.boolean().optional(),
+  value: z.string().optional(),
+  within: z.string().optional(),
 });
 const ResolveOutSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("found"), ref: z.number(), frames: z.array(z.number()), stable: z.string() }),
@@ -243,11 +245,13 @@ export async function nearMatches(page: Page, text: string): Promise<El[]> {
 }
 
 function signature(el: El): string {
-  return `${el.role}\u0000${el.name}\u0000${el.state.join(",")}`;
+  return `${el.role}\u0000${el.name}\u0000${el.state.join(",")}\u0000${el.value ?? ""}`;
 }
 
 export interface ScanOptions {
   all?: boolean;
+  /** Skip this many elements first; implies all. */
+  from?: number;
   filter?: string;
   diff?: boolean;
   clickables?: boolean;
@@ -262,12 +266,13 @@ export interface ScanOptions {
 export async function scanEls(page: Page, opts: ScanOptions = {}): Promise<ElsResult> {
   const state = pageRefs(page);
   const diff = opts.diff === true;
+  const all = opts.all === true || opts.from !== undefined;
   const filter = (opts.filter ?? "").toLowerCase();
   const out = await run(page, {
     op: "scan",
     nextRef: state.nextRef,
     // A diff needs the whole page to know what went away.
-    limit: opts.all === true || diff ? 0 : BUDGET.ELS_MAX_ELEMENTS,
+    limit: all || diff ? 0 : BUDGET.ELS_MAX_ELEMENTS,
     filter: diff ? "" : filter,
     clickables: opts.clickables === true,
   });
@@ -275,8 +280,10 @@ export async function scanEls(page: Page, opts: ScanOptions = {}): Promise<ElsRe
   state.scans++;
 
   if (!diff) {
-    const rendered = renderList(out.els, out.total, { all: opts.all });
-    state.seen = new Map(rendered.els.map((el) => [el.ref, signature(el)]));
+    const rendered = renderList(out.els, out.total, { all, from: opts.from });
+    // A later page adds to what the caller has seen; a fresh listing replaces it.
+    const before = rendered.from === undefined ? [] : [...(state.seen ?? [])];
+    state.seen = new Map([...before, ...rendered.els.map((el): [number, string] => [el.ref, signature(el)])]);
     return { generation: state.scans, ...rendered };
   }
 
@@ -295,7 +302,7 @@ export async function scanEls(page: Page, opts: ScanOptions = {}): Promise<ElsRe
     shown.push(el);
   }
   const summary: ElsDiff = { added, removed, changed };
-  const rendered = renderList(shown, shown.length, { all: opts.all, diff: summary });
+  const rendered = renderList(shown, shown.length, { all, diff: summary });
   // What the caller has now seen: everything still present it saw before, plus
   // what this listing showed (unshown changes stay pending for the next diff).
   const seen = new Map<number, string>();

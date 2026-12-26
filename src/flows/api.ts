@@ -17,7 +17,9 @@ import type {
   SnapResult,
   TabsResult,
   TextResult,
+  ViewportResult,
 } from "../protocol.ts";
+import { formatDialog } from "../argv/format.ts";
 
 export interface Flow {
   name: string;
@@ -48,6 +50,16 @@ export class FlowStepError extends Error {
 
 export interface FlowRunEvents {
   onStep(label: string, ms: number): void;
+  /** Something the step reported that isn't a failure: a dialog the page opened. */
+  onNote?(text: string): void;
+}
+
+/** What a step answers a confirm or prompt with; without either it is cancelled. */
+export interface AnswerOptions {
+  /** Press OK. */
+  accept?: boolean;
+  /** Type this into a prompt and press OK. */
+  answer?: string;
 }
 
 type MouseCmd = Extract<Cmd, { cmd: "mouse" }>;
@@ -150,7 +162,11 @@ export class FlowContext {
       const tab = await this.ensureTab();
       const res = await this.send<T>({ ...c, tab });
       if (!res.ok) throw new FlowStepError(label, res.error);
-      return res.data;
+      const { data } = res;
+      if (typeof data === "object" && data !== null && "dialogs" in data && Array.isArray(data.dialogs)) {
+        for (const d of data.dialogs) this.events?.onNote?.(formatDialog(d, "flow"));
+      }
+      return data;
     } finally {
       this.events?.onStep(label, Date.now() - started);
     }
@@ -190,10 +206,12 @@ export class FlowContext {
     await this.step(`open ${url}`, { cmd: "open", url });
   }
 
-  async click(target: string): Promise<void> {
+  async click(target: string, opts?: AnswerOptions): Promise<void> {
     await this.step<ActionResult>(`click ${q(target)}`, {
       cmd: "click",
       target: parseTarget(target),
+      accept: opts?.accept,
+      answer: opts?.answer,
     });
   }
 
@@ -205,8 +223,8 @@ export class FlowContext {
     });
   }
 
-  async press(key: string): Promise<void> {
-    await this.step<ActionResult>(`press ${key}`, { cmd: "press", key });
+  async press(key: string, opts?: AnswerOptions): Promise<void> {
+    await this.step<ActionResult>(`press ${key}`, { cmd: "press", key, accept: opts?.accept, answer: opts?.answer });
   }
 
   async select(target: string, value: string): Promise<void> {
@@ -233,6 +251,28 @@ export class FlowContext {
 
   async waitFor(selector: string): Promise<void> {
     await this.step<ActionResult>(`waitFor ${q(selector)}`, { cmd: "wait", selector });
+  }
+
+  /**
+   * Waits until `expression` (statements allowed; the last value counts) is
+   * truthy and returns what it ended up as. The daemon does the polling, so a
+   * long wait is one command. Fails with the last value seen at the timeout.
+   */
+  async until(expression: string, opts?: { timeoutMs?: number; pollMs?: number }): Promise<unknown> {
+    const label = expression.length > 40 ? `${expression.slice(0, 40)}…` : expression;
+    const r = await this.step<ActionResult>(`until ${label}`, {
+      cmd: "wait",
+      js: expression,
+      timeoutMs: opts?.timeoutMs,
+      pollMs: opts?.pollMs,
+    });
+    if (r.value === undefined || r.value === "undefined") return undefined;
+    try {
+      const value: unknown = JSON.parse(r.value);
+      return value;
+    } catch {
+      return r.value;
+    }
   }
 
   async sleep(ms: number): Promise<void> {
@@ -395,6 +435,17 @@ export class FlowContext {
       x: opts?.x,
       y: opts?.y,
       in: opts?.in === undefined ? undefined : parseTarget(opts.in),
+    });
+  }
+
+  /** This flow's page size in CSS pixels; `touch` also makes it a phone or tablet screen. */
+  async viewport(width: number, height: number, opts?: { dpr?: number; touch?: boolean }): Promise<void> {
+    await this.step<ViewportResult>(`viewport ${width}x${height}`, {
+      cmd: "viewport",
+      width,
+      height,
+      dpr: opts?.dpr,
+      touch: opts?.touch,
     });
   }
 

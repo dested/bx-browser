@@ -13,6 +13,7 @@ import type {
   ConsoleEntry,
   DriveResult,
   ElsResult,
+  EntriesResult,
   ExpectResult,
   JsResult,
   NetBodyResult,
@@ -26,18 +27,24 @@ import type {
   TabsResult,
   Target,
   TextResult,
+  ViewportResult,
 } from "../protocol.ts";
 import { CliError } from "./errors.ts";
 import {
   formatAction,
   formatConsoleEntry,
+  formatDialog,
   formatNetEntry,
+  formatStatus,
+  moreText,
   renderEl,
   renderEls,
   renderEntries,
   renderPage,
   renderStatus,
   renderTabChange,
+  renderText,
+  renderViewport,
 } from "./format.ts";
 import { localFile } from "./paths.ts";
 import { type ArgvEnv, type Globals, LOCAL_VERBS, takeFlag, takeOption } from "./parse.ts";
@@ -145,9 +152,11 @@ function takeMatch(args: string[]): MatchOpts {
 
 type Then = "els" | "text" | "snap";
 
-/** --settle, --then and --until: the options every action verb shares. */
-function takeActionOpts(args: string[]): { settle?: number; then?: Then; until?: string } {
+/** --settle, --then, --until, --accept and --answer: the options every action verb shares. */
+function takeActionOpts(args: string[]): { settle?: number; then?: Then; until?: string; accept?: true; answer?: string } {
   const settle = takeDelayMs(args, "--settle");
+  const accept = takeFlag(args, "--accept");
+  const answer = takeOption(args, "--answer");
   const rawThen = takeOption(args, "--then");
   const until = takeOption(args, "--until");
   if (rawThen !== undefined && rawThen !== "els" && rawThen !== "text" && rawThen !== "snap") {
@@ -157,8 +166,38 @@ function takeActionOpts(args: string[]): { settle?: number; then?: Then; until?:
     ...(settle === undefined ? {} : { settle }),
     ...(rawThen === undefined ? {} : { then: rawThen }),
     ...(until === undefined ? {} : { until }),
+    ...(accept ? { accept } : {}),
+    ...(answer === undefined ? {} : { answer }),
   };
 }
+
+/** --from: how much of a long answer earlier calls already printed. */
+function takeFrom(args: string[]): number | undefined {
+  return intOption(args, "--from", 0, Number.MAX_SAFE_INTEGER);
+}
+
+/** The scope console and net share. A bare list is a daemon from before `counted`. */
+function takeScope(args: string[]): { all: boolean; allTabs: boolean; page: boolean; counted: true } {
+  const all = takeFlag(args, "--all");
+  const allTabs = takeFlag(args, "--all-tabs");
+  const onlyPage = takeFlag(args, "--page");
+  return { all, allTabs, page: onlyPage || !all, counted: true };
+}
+
+/** Prints entries with what was left out; --json stays the bare list it always was. */
+async function sendEntries<T>(io: VerbIO, g: Globals, c: Cmd, format: (entry: T) => string): Promise<number> {
+  const res = await io.send<T[] | EntriesResult<T>>(c, g);
+  const found = !res.ok ? null : Array.isArray(res.data) ? { entries: res.data, older: 0, elsewhere: 0 } : res.data;
+  if (g.json && res.ok && found !== null) return emit(io, g, { ...res, data: found.entries }, () => "");
+  return emit(io, g, res, () => (found === null ? "" : renderEntries(found, format)));
+}
+
+/** The sizes worth a name: an iPhone, an iPad, and what bx starts with. */
+const VIEWPORTS: Record<string, { width: number; height: number; dpr: number; touch: boolean }> = {
+  phone: { width: 390, height: 844, dpr: 3, touch: true },
+  tablet: { width: 820, height: 1180, dpr: 2, touch: true },
+  desktop: { width: 1280, height: 800, dpr: 1, touch: false },
+};
 
 function expectKind(kind: string): "text" | "url" | "visible" | "notVisible" {
   switch (kind) {
@@ -335,7 +374,12 @@ export async function runVerb(g: Globals, command: string, args: string[], io: V
       const url = args[0];
       if (url === undefined) throw new CliError(2, "usage: bx open <url>");
       return send<OpenResult>(io, g, { cmd: "open", url }, (d) =>
-        `✓ ${d.page.title || "(untitled)"} — ${d.page.url}\n\n${renderEls(d.els)}`,
+        [
+          `${formatStatus(d.status) ?? "✓"} ${d.page.title || "(untitled)"} — ${d.page.url}`,
+          ...(d.dialogs ?? []).map((x) => formatDialog(x)),
+          "",
+          renderEls(d.els),
+        ].join("\n"),
       );
     }
 
@@ -344,7 +388,8 @@ export async function runVerb(g: Globals, command: string, args: string[], io: V
       const diff = takeFlag(args, "--diff");
       const clickables = takeFlag(args, "--clickables");
       const filter = takeOption(args, "--filter");
-      return send<ElsResult>(io, g, { cmd: "els", all, filter, diff, clickables }, renderEls);
+      const from = takeFrom(args);
+      return send<ElsResult>(io, g, { cmd: "els", all, from, filter, diff, clickables }, renderEls);
     }
 
     case "click": {
@@ -581,46 +626,46 @@ export async function runVerb(g: Globals, command: string, args: string[], io: V
       const timeoutMs = takeTimeout(args);
       const md = takeFlag(args, "--md");
       const match = takeMatch(args);
+      const from = takeFrom(args);
       const raw = args[0];
       const target = raw === undefined ? undefined : parseTarget(raw, match);
-      return send<TextResult>(io, g, { cmd: "text", target, md, timeoutMs }, (d) =>
-        d.truncated ? `${d.text}\n…(truncated)` : d.text,
-      );
+      return send<TextResult>(io, g, { cmd: "text", target, md, from, timeoutMs }, renderText);
     }
 
     case "console": {
-      const all = takeFlag(args, "--all");
-      const allTabs = takeFlag(args, "--all-tabs");
+      const scope = takeScope(args);
       const filter = takeOption(args, "--filter");
-      return send<ConsoleEntry[]>(io, g, { cmd: "console", all, filter, allTabs }, (d) =>
-        renderEntries(d, formatConsoleEntry),
-      );
+      return sendEntries<ConsoleEntry>(io, g, { cmd: "console", filter, ...scope }, formatConsoleEntry);
     }
 
     case "net": {
       if (args[0] === "body") {
+        const from = takeFrom(args);
         const id = Number(args[1]);
         if (args[1] === undefined || !Number.isInteger(id) || id < 0) {
-          throw new CliError(2, "usage: bx net body <id>");
+          throw new CliError(2, "usage: bx net body <id> [--from <n>]");
         }
-        return send<NetBodyResult>(io, g, { cmd: "netBody", id }, (d) =>
-          `${d.status} ${d.contentType} ${d.url}\n\n${d.body}${d.truncated ? "\n…(truncated)" : ""}`,
+        return send<NetBodyResult>(io, g, { cmd: "netBody", id, from }, (d) =>
+          `${d.status} ${d.contentType} ${d.url}\n\n${d.body}${moreText(d, d.body.length)}`,
         );
       }
       const failed = takeFlag(args, "--failed");
-      const all = takeFlag(args, "--all");
-      const allTabs = takeFlag(args, "--all-tabs");
+      const scope = takeScope(args);
       const filter = takeOption(args, "--filter");
-      return send<NetEntry[]>(io, g, { cmd: "net", failed, filter, all, allTabs }, (d) =>
-        renderEntries(d, formatNetEntry),
-      );
+      return sendEntries<NetEntry>(io, g, { cmd: "net", failed, filter, ...scope }, formatNetEntry);
     }
 
     case "js": {
       const expression = await jsSource(io, g, args);
       if (expression.length === 0) throw new CliError(2, "usage: bx js <expression | - | @file.js>");
-      return send<JsResult>(io, g, { cmd: "js", expression }, (d) =>
-        d.truncated ? `${d.value}\n…(truncated)` : d.value,
+      const res = await io.send<JsResult>({ cmd: "js", expression }, g);
+      // On stderr: scripts read the value from stdout.
+      if (res.ok && !g.json) for (const d of res.data.dialogs ?? []) io.stderr(`${formatDialog(d)}\n`);
+      return emit(io, g, res, (d) =>
+        [
+          d.value,
+          ...(d.truncated ? ["…(cut to 4,000 characters: ask for less of it)"] : []),
+        ].join("\n"),
       );
     }
 
@@ -634,6 +679,30 @@ export async function runVerb(g: Globals, command: string, args: string[], io: V
       return send<ActionResult>(io, g, { cmd: "reload", ...act }, (d) => formatAction("reloaded", "", d));
     }
 
+    case "viewport": {
+      const usage = "usage: bx viewport [<width>x<height> | phone | tablet | desktop] [--dpr <n>] [--touch]";
+      const rawDpr = takeOption(args, "--dpr");
+      const touch = takeFlag(args, "--touch");
+      const size = args[0];
+      if (size === undefined) {
+        if (rawDpr !== undefined || touch) throw new CliError(2, usage);
+        return send<ViewportResult>(io, g, { cmd: "viewport" }, renderViewport);
+      }
+      const named = VIEWPORTS[size];
+      const m = /^(\d{3,4})x(\d{3,4})$/i.exec(size);
+      if (named === undefined && m === null) throw new CliError(2, usage);
+      const dpr = rawDpr === undefined ? named?.dpr : Number(rawDpr);
+      if (dpr !== undefined && !(dpr >= 0.5 && dpr <= 5)) throw new CliError(2, "--dpr takes a number from 0.5 to 5");
+      const width = named?.width ?? Number(m?.[1]);
+      const height = named?.height ?? Number(m?.[2]);
+      return send<ViewportResult>(
+        io,
+        g,
+        { cmd: "viewport", width, height, dpr, touch: touch || named?.touch === true },
+        (d) => `✓ viewport ${renderViewport(d)}`,
+      );
+    }
+
     case "tabs":
       return send<TabsResult>(io, g, { cmd: "tabs" }, (d) =>
         d.pages.length === 0 ? "(no tabs)" : d.pages.map(renderPage).join("\n"),
@@ -643,10 +712,11 @@ export async function runVerb(g: Globals, command: string, args: string[], io: V
       const sub = args[0];
       if (sub === "new") {
         const url = args[1];
-        return send<TabsResult>(io, g,
-          { cmd: "tabNew", url },
-          renderTabChange("opened tab", url === undefined ? "" : url),
-        );
+        return send<TabsResult>(io, g, { cmd: "tabNew", url }, (d) => {
+          const status = formatStatus(d.status);
+          const opened = renderTabChange("opened tab", url === undefined ? "" : url)(d);
+          return status === null ? opened : `${status}\n${opened}`;
+        });
       }
       if (sub === "close") {
         const all = takeFlag(args, "--all");

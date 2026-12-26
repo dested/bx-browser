@@ -66,6 +66,17 @@ test("synthesizeFlow maps every expect kind", () => {
   expect(src).toContain(`  await b.expectNotVisible("Spinner");`);
 });
 
+test("synthesizeFlow keeps the page size and the answer a popup was given", () => {
+  const src = synthesizeFlow([
+    entry({ cmd: "viewport", width: 390, height: 844, dpr: 3, touch: true }, "set the viewport to 390x844 at 3x, touch"),
+    entry({ cmd: "click", target: { text: "Delete" }, accept: true }, 'clicked "Delete"', "Delete"),
+    entry({ cmd: "press", key: "Enter", answer: "Sal" }, "pressed Enter"),
+  ], "phone delete");
+  expect(src).toContain(`  await b.viewport(390, 844, { dpr: 3, touch: true });`);
+  expect(src).toContain(`  await b.click("Delete", { accept: true });`);
+  expect(src).toContain(`  await b.press("Enter", { answer: "Sal" });`);
+});
+
 test("synthesizeFlow emits drive with its controller, predicate and options", () => {
   const src = synthesizeFlow([
     entry(

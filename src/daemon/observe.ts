@@ -1,15 +1,16 @@
 // Console + network observation. One pair of ring buffers per session, shared
-// across every page; each entry carries the tab that produced it, so a pinned
-// caller sees only its own tab while `bx console` / `bx net` (unpinned) still
-// answer session-wide questions.
+// across every page; each entry carries the tab that produced it and which of
+// that tab's documents did (DocTracker), so `bx console` can answer for the page
+// on screen and `--all` for everything since the daemon started.
 
 import {
   BUDGET,
   type ConsoleEntry,
+  type EntriesResult,
   type NetBodyResult,
   type NetEntry,
 } from "../protocol.ts";
-import type { Page, Request, Response } from "playwright-core";
+import type { ConsoleMessage, Page, Request, Response } from "playwright-core";
 
 const TEXT_CAP = 400;
 const URL_CAP = 200;
@@ -92,7 +93,60 @@ export class ResponseStore {
   }
 }
 
+/** A URL whose document can't have been reached by pushState from `prev`. */
+function otherDocument(prev: string, url: string): boolean {
+  try {
+    const a = new URL(prev);
+    const b = new URL(url);
+    // data:, about: and blob: pages have no history API to change their URL with.
+    return a.protocol !== b.protocol || a.host !== b.host || !/^(https?|file):$/.test(b.protocol);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Numbers a tab's documents, so an entry can say which page it came from. A new
+ * page counts from its commit, not from the request that asks for it: until
+ * then the old page is still running and logging. The page request itself, and
+ * a request the old page made, keep the document they belong to.
+ */
+export class DocTracker {
+  private last = 0;
+  private url: string;
+  /** The page load under way; `answered` once its response is in (redirects reset it). */
+  private pending: { doc: number; answered: boolean } | null = null;
+  /** The document on screen. */
+  current = 0;
+
+  constructor(url: string) {
+    this.url = url;
+  }
+
+  /** The main frame asked for a page; `redirected`: this is a later hop of the same load. */
+  requested(redirected: boolean): number {
+    if (redirected && this.pending !== null) this.pending.answered = false;
+    else this.pending = { doc: ++this.last, answered: false };
+    return this.pending?.doc ?? this.current;
+  }
+
+  responded(): void {
+    if (this.pending !== null) this.pending.answered = true;
+  }
+
+  /** The main frame's URL changed: a new page, or the same one through pushState or a #hash. */
+  navigated(url: string): void {
+    if (this.pending?.answered === true || otherDocument(this.url, url)) {
+      this.current = this.pending?.doc ?? ++this.last;
+      this.pending = null;
+    }
+    this.url = url;
+  }
+}
+
 export interface Buffers {
+  /** Each open tab's documents. A closed tab has none, so its entries count as earlier. */
+  docs: Map<number, DocTracker>;
   console: RingBuffer<ConsoleEntry>;
   net: RingBuffer<NetEntry>;
   t0: number;
@@ -102,6 +156,7 @@ export interface Buffers {
 
 export function createBuffers(): Buffers {
   return {
+    docs: new Map(),
     console: new RingBuffer<ConsoleEntry>(BUDGET.RING_BUFFER_SIZE),
     net: new RingBuffer<NetEntry>(BUDGET.RING_BUFFER_SIZE),
     t0: Date.now(),
@@ -129,33 +184,63 @@ function consoleLevel(type: string): ConsoleEntry["level"] {
   }
 }
 
+/** `url:line` of a console message; for a failed load the URL is the resource itself. */
+function messageSource(msg: ConsoleMessage): string | undefined {
+  const { url, lineNumber } = msg.location();
+  if (url === "") return undefined;
+  const shown = url.slice(0, URL_CAP);
+  // Chrome counts lines from 0; a resource that failed to load has none.
+  return lineNumber > 0 || /\.[cm]?[jt]sx?(\?|$)/.test(url) ? `${shown}:${lineNumber + 1}` : shown;
+}
+
+/** `url:line` of the first stack frame that has one. */
+export function errorSource(stack: string | undefined): string | undefined {
+  const frame = /((?:https?|file):\/\/[^\s()]+?):(\d+):\d+/.exec(stack ?? "");
+  return frame?.[1] === undefined ? undefined : `${frame[1].slice(0, URL_CAP)}:${frame[2]}`;
+}
+
+/** The page load a request is for, i.e. the main frame's own document. */
+function isPageLoad(page: Page, req: Request): boolean {
+  try {
+    return req.isNavigationRequest() && req.frame() === page.mainFrame();
+  } catch {
+    // A service worker's request has no frame.
+    return false;
+  }
+}
+
 /** `tab` is the page's stable id; every entry it produces carries it. */
-export function attachObservers(page: Page, buffers: Buffers, tab?: number): void {
+export function attachObservers(page: Page, buffers: Buffers, tab: number): void {
   const bodies = bodiesOf(buffers);
+  const docs = new DocTracker(page.url());
+  buffers.docs.set(tab, docs);
+  page.on("close", () => buffers.docs.delete(tab));
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) docs.navigated(frame.url());
+  });
 
-  page.on("console", (msg) => {
+  const log = (level: ConsoleEntry["level"], text: string, source: string | undefined): void => {
     buffers.console.push({
       t: Date.now() - buffers.t0,
       tab,
-      level: consoleLevel(msg.type()),
-      text: msg.text().slice(0, TEXT_CAP),
+      level,
+      text: text.slice(0, TEXT_CAP),
       url: page.url(),
+      ...(source === undefined ? {} : { source }),
+      doc: docs.current,
     });
-  });
+  };
+  page.on("console", (msg) => log(consoleLevel(msg.type()), msg.text(), messageSource(msg)));
+  page.on("pageerror", (err) => log("pageerror", err.message, errorSource(err.stack)));
 
-  page.on("pageerror", (err) => {
-    buffers.console.push({
-      t: Date.now() - buffers.t0,
-      tab,
-      level: "pageerror",
-      text: err.message.slice(0, TEXT_CAP),
-      url: page.url(),
-    });
-  });
-
-  const net = new NetTracker<Request, Response>(buffers, tab, (id, res) => bodies.keep(id, res));
+  const docOf = (req: Request): number =>
+    isPageLoad(page, req) ? docs.requested(req.redirectedFrom() !== null) : docs.current;
+  const net = new NetTracker<Request, Response>(buffers, tab, (id, res) => bodies.keep(id, res), Date.now, docOf);
   page.on("request", (req) => net.onRequest(req));
-  page.on("response", (res) => net.onResponse(res));
+  page.on("response", (res) => {
+    net.onResponse(res);
+    if (isPageLoad(page, res.request())) docs.responded();
+  });
   page.on("requestfinished", (req) => net.onFinished(req));
   page.on("requestfailed", (req) => net.onFailed(req));
 }
@@ -181,22 +266,31 @@ export interface NetResponse<R extends NetRequest> {
  * response is pushed on `requestfailed`, status 0.
  */
 export class NetTracker<Req extends NetRequest, Res extends NetResponse<Req>> {
-  private readonly started = new WeakMap<Req, number>();
+  private readonly started = new WeakMap<Req, { at: number; doc: number | undefined }>();
   private readonly entries = new WeakMap<Req, NetEntry>();
   private readonly buffers: Buffers;
   private readonly tab: number | undefined;
   private readonly keep: (id: number, res: Res) => void;
   private readonly now: () => number;
+  /** The document a request belongs to, asked once, when it starts. */
+  private readonly docOf: (req: Req) => number | undefined;
 
-  constructor(buffers: Buffers, tab: number | undefined, keep: (id: number, res: Res) => void, now: () => number = Date.now) {
+  constructor(
+    buffers: Buffers,
+    tab: number | undefined,
+    keep: (id: number, res: Res) => void,
+    now: () => number = Date.now,
+    docOf: (req: Req) => number | undefined = () => undefined,
+  ) {
     this.buffers = buffers;
     this.tab = tab;
     this.keep = keep;
     this.now = now;
+    this.docOf = docOf;
   }
 
   onRequest(req: Req): void {
-    this.started.set(req, this.now());
+    this.started.set(req, { at: this.now(), doc: this.docOf(req) });
   }
 
   onResponse(res: Res): void {
@@ -235,6 +329,7 @@ export class NetTracker<Req extends NetRequest, Res extends NetResponse<Req>> {
   }
 
   private push(req: Req, status: number, failed: boolean): NetEntry & { id: number } {
+    const doc = this.started.get(req)?.doc;
     const entry: NetEntry & { id: number } = {
       id: bodiesOf(this.buffers).take(),
       tab: this.tab,
@@ -245,6 +340,7 @@ export class NetTracker<Req extends NetRequest, Res extends NetResponse<Req>> {
       status,
       ms: this.elapsed(req),
       failed,
+      ...(doc === undefined ? {} : { doc }),
     };
     this.entries.set(req, entry);
     this.buffers.net.push(entry);
@@ -252,7 +348,7 @@ export class NetTracker<Req extends NetRequest, Res extends NetResponse<Req>> {
   }
 
   private elapsed(req: Req): number {
-    const t0 = this.started.get(req);
+    const t0 = this.started.get(req)?.at;
     return t0 === undefined ? 0 : Math.max(0, this.now() - t0);
   }
 
@@ -281,16 +377,43 @@ export function filterRegex(source: string): RegExp {
   }
 }
 
-/**
- * `tab`: keep only that tab's entries. The session passes the command's pin
- * unless `allTabs` is set; unpinned commands pass nothing and see every tab.
- */
+/** Which entries a query is about. */
+export interface EntryScope {
+  /** Only this tab's; absent means every tab. */
+  tab?: number;
+  /** Only the document each tab has on screen. */
+  page?: boolean;
+}
+
+/** Logged by, or asked for by, a document its tab has left; a closed tab has left them all. */
+function isEarlier(e: { tab?: number; doc?: number }, docs: Buffers["docs"]): boolean {
+  if (e.tab === undefined || e.doc === undefined) return false;
+  const now = docs.get(e.tab);
+  return now === undefined || e.doc < now.current;
+}
+
+/** Applies the scope and the entry cap, and counts what each of them left out. */
+function scoped<T extends { tab?: number; doc?: number; earlier?: true }>(
+  matched: T[],
+  docs: Buffers["docs"],
+  scope: EntryScope,
+  cap: number,
+): EntriesResult<T> {
+  const inside = matched.filter(
+    (e) => (scope.tab === undefined || e.tab === scope.tab) && (scope.page !== true || !isEarlier(e, docs)),
+  );
+  return {
+    entries: inside.slice(-cap).map((e) => (isEarlier(e, docs) ? { ...e, earlier: true } : e)),
+    older: Math.max(0, inside.length - cap),
+    elsewhere: matched.length - inside.length,
+  };
+}
+
 export function queryConsole(
-  buffer: RingBuffer<ConsoleEntry>,
-  opts: { all?: boolean; filter?: string; tab?: number },
-): ConsoleEntry[] {
-  let entries = buffer.toArray();
-  if (opts.tab !== undefined) entries = entries.filter((e) => e.tab === opts.tab);
+  buffers: Pick<Buffers, "console" | "docs">,
+  opts: EntryScope & { all?: boolean; filter?: string },
+): EntriesResult<ConsoleEntry> {
+  let entries = buffers.console.toArray();
   if (!opts.all) {
     entries = entries.filter(
       (e) => e.level === "warn" || e.level === "error" || e.level === "pageerror",
@@ -298,18 +421,17 @@ export function queryConsole(
   }
   if (opts.filter !== undefined && opts.filter !== "") {
     const re = filterRegex(opts.filter);
-    entries = entries.filter((e) => re.test(e.text));
+    entries = entries.filter((e) => re.test(e.text) || (e.source !== undefined && re.test(e.source)));
   }
-  return entries.slice(-BUDGET.CONSOLE_MAX_ENTRIES);
+  return scoped(entries, buffers.docs, opts, BUDGET.CONSOLE_MAX_ENTRIES);
 }
 
 /** `all`: every resource type; otherwise documents, xhr and fetch only. */
 export function queryNet(
-  buffer: RingBuffer<NetEntry>,
-  opts: { failed?: boolean; filter?: string; all?: boolean; tab?: number },
-): NetEntry[] {
-  let entries = buffer.toArray();
-  if (opts.tab !== undefined) entries = entries.filter((e) => e.tab === opts.tab);
+  buffers: Pick<Buffers, "net" | "docs">,
+  opts: EntryScope & { failed?: boolean; filter?: string; all?: boolean },
+): EntriesResult<NetEntry> {
+  let entries = buffers.net.toArray();
   if (!opts.all) {
     entries = entries.filter(
       (e) => e.resourceType === undefined || DEFAULT_NET_TYPES.has(e.resourceType),
@@ -320,7 +442,7 @@ export function queryNet(
     const re = filterRegex(opts.filter);
     entries = entries.filter((e) => re.test(e.url));
   }
-  return entries.slice(-BUDGET.NET_MAX_ENTRIES);
+  return scoped(entries, buffers.docs, opts, BUDGET.NET_MAX_ENTRIES);
 }
 
 /** Content types whose bodies are text worth showing a model. */
@@ -334,7 +456,7 @@ function isTextual(contentType: string): boolean {
 }
 
 /** One NetEntry's response body, fetched from Chrome while its page still lives. */
-export async function netBody(buffers: Buffers, id: number): Promise<NetBodyResult> {
+export async function netBody(buffers: Buffers, id: number, from = 0): Promise<NetBodyResult> {
   const entry = buffers.net.toArray().find((e) => e.id === id);
   if (!entry) {
     throw { code: "bad_request", message: `no net entry ${id} (only the newest ${BUDGET.RING_BUFFER_SIZE} are kept) — run net again` };
@@ -358,20 +480,23 @@ export async function netBody(buffers: Buffers, id: number): Promise<NetBodyResu
   } catch {
     throw { code: "no_page", message: `the body of net entry ${id} is no longer available (the page navigated or closed)` };
   }
-  const text = raw.toString("utf8");
-  const truncated = text.length > BUDGET.TEXT_MAX_CHARS;
-  return {
-    id,
-    url: response.url(),
-    status: response.status(),
-    contentType,
-    body: truncated ? text.slice(0, BUDGET.TEXT_MAX_CHARS) : text,
-    truncated,
-  };
+  const { text: body, ...part } = textPart(raw.toString("utf8"), from);
+  return { id, url: response.url(), status: response.status(), contentType, body, ...part };
+}
+
+/** One budgeted part of a long text, and what the caller needs to ask for the next. */
+export function textPart(whole: string, from = 0): { text: string; truncated: boolean; total: number; from?: number } {
+  const text = whole.slice(from, from + BUDGET.TEXT_MAX_CHARS);
+  return { text, truncated: from + text.length < whole.length, total: whole.length, ...(from > 0 ? { from } : {}) };
 }
 
 export function markConsole(buffer: RingBuffer<ConsoleEntry>): number {
   return buffer.length;
+}
+
+/** What a caller shows for an entry: Chrome's "Failed to load resource" doesn't say which one. */
+function errorText(e: ConsoleEntry): string {
+  return e.source !== undefined && e.text.startsWith("Failed to load resource") ? `${e.text} ${e.source}` : e.text;
 }
 
 /** `tab`: only errors from that tab (an action's own page). */
@@ -380,5 +505,5 @@ export function newErrorsSince(buffer: RingBuffer<ConsoleEntry>, mark: number, t
     .since(mark)
     .filter((e) => e.level === "error" || e.level === "pageerror")
     .filter((e) => tab === undefined || e.tab === tab)
-    .map((e) => e.text);
+    .map(errorText);
 }

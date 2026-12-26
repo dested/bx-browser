@@ -10,6 +10,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { toEnvelope } from "../src/argv/envelope.ts";
 import { CliError } from "../src/argv/errors.ts";
 import { extractGlobals, type Globals, modeNoteText, repairMsysArgs, wantsHelp } from "../src/argv/parse.ts";
 import { serveArgv } from "../src/argv/serve.ts";
@@ -203,6 +204,77 @@ describe("runVerb", () => {
     fs.rmdirSync(dir);
   });
 
+  test("--accept and --answer reach any action", async () => {
+    const io = fakeIO(() => ({ ok: true, data: ACTION }));
+    await runVerb(globals(), "click", ["Delete", "--accept"], io);
+    await runVerb(globals(), "press", ["Enter", "--answer", "Sal"], io);
+    expect(io.sent[0]).toMatchObject({ cmd: "click", target: { text: "Delete" }, accept: true });
+    expect(io.sent[1]).toMatchObject({ cmd: "press", key: "Enter", answer: "Sal" });
+  });
+
+  test("a cancelled popup and an HTTP error are in the human output", async () => {
+    const io = fakeIO(() => ({
+      ok: true,
+      data: { ...ACTION, status: 500, dialogs: [{ type: "confirm", message: "Sure?", did: "cancelled" }] },
+    }));
+    await runVerb(globals(), "click", ["Save"], io);
+    expect(io.out).toContain('⚠ confirm "Sure?" was cancelled (--accept presses OK)\n');
+    expect(io.out).toContain("⚠ HTTP 500\n");
+  });
+
+  test("console and net ask for the page on screen; --all for everything, --all --page for all of this one", async () => {
+    const io = fakeIO(() => ({ ok: true, data: { entries: [], older: 0, elsewhere: 2 } }));
+    await runVerb(globals(), "console", [], io);
+    await runVerb(globals(), "console", ["--all"], io);
+    await runVerb(globals(), "net", ["--all", "--page"], io);
+    expect(io.sent.map((c) => ("page" in c ? [c.page, "all" in c && c.all] : []))).toEqual([
+      [true, false],
+      [false, true],
+      [true, true],
+    ]);
+    expect(io.out.split("\n")[0]).toBe("(none on this page; 2 on earlier pages or other tabs: --all)");
+  });
+
+  test("console --json is still a bare list, from this daemon or an older one", async () => {
+    const entry = { t: 1200, level: "error", text: "boom", url: "http://localhost:1/a", source: "http://localhost:1/a.js:3" };
+    const counted = fakeIO(() => ({ ok: true, data: { entries: [entry], older: 0, elsewhere: 1 } }));
+    await runVerb(globals({ json: true }), "console", [], counted);
+    expect(JSON.parse(counted.out)).toEqual([entry]);
+    const older = fakeIO(() => ({ ok: true, data: [entry] }));
+    await runVerb(globals(), "console", [], older);
+    expect(older.out).toBe("[error] +1.2s boom (/a.js:3)\n");
+  });
+
+  test("a cut text says how much is left and how to read on", async () => {
+    const io = fakeIO(() => ({ ok: true, data: { text: "abc", truncated: true, total: 12_000, from: 8000 } }));
+    await runVerb(globals(), "text", ["--from", "8000"], io);
+    expect(io.sent[0]).toMatchObject({ cmd: "text", from: 8000 });
+    expect(io.out).toBe("abc\n…(cut at 8,003 of 12,000 characters: --from 8003 for the rest)\n");
+  });
+
+  test("viewport: names, sizes, and what isn't one", async () => {
+    const io = fakeIO(() => ({ ok: true, data: { width: 390, height: 844, dpr: 3.0000000298, touch: true } }));
+    await runVerb(globals(), "viewport", ["phone"], io);
+    await runVerb(globals(), "viewport", ["1440x900", "--dpr", "2"], io);
+    await runVerb(globals(), "viewport", [], io);
+    expect(io.sent).toEqual([
+      { cmd: "viewport", width: 390, height: 844, dpr: 3, touch: true },
+      { cmd: "viewport", width: 1440, height: 900, dpr: 2, touch: false },
+      { cmd: "viewport" },
+    ]);
+    expect(io.out).toContain("✓ viewport 390x844 at 3x, touch\n");
+    for (const bad of [["wide"], ["390"], ["--touch"], ["390x844", "--dpr", "9"]]) {
+      await expect(runVerb(globals(), "viewport", bad, io)).rejects.toThrow(CliError);
+    }
+  });
+
+  test("near matches keep the row and value that tell them apart", () => {
+    const el = { ref: 4, tag: "button", role: "button", name: "Edit", state: [], within: "Alpha", dialog: true };
+    const envelope = toEnvelope({ ok: false, error: { code: "ambiguous", message: "two", nearMatches: [el] } });
+    if (envelope === null || envelope.ok) throw new Error("expected an error envelope");
+    expect(envelope.error.nearMatches).toEqual([el]);
+  });
+
   test("unknown verb prints the usage to stderr, exit 2", async () => {
     const io = fakeIO(() => ({ ok: true, data: null }));
     expect(await runVerb(globals(), "frobnicate", [], io)).toBe(2);
@@ -378,6 +450,11 @@ describe.if(PARITY_PROFILE !== undefined)("parity: bx.exe vs bun src/cli.ts", ()
     { name: "els", argv: ["els"] },
     { name: "els --all --filter", argv: ["els", "--all", "--filter", "Sign"] },
     { name: "els --clickables", argv: ["els", "--clickables"] },
+    { name: "els --from", argv: ["els", "--all", "--from", "1"] },
+    { name: "viewport", argv: ["viewport", "500x400", "--dpr", "2"] },
+    { name: "viewport read", argv: ["viewport"], readOnly: true },
+    { name: "text --from", argv: ["text", "--from", "5"] },
+    { name: "console --all --page", argv: ["console", "--all", "--page"] },
     { name: "els --diff", argv: ["els", "--diff"], setup: [["els"]] },
     { name: "click: login error", argv: ["click", "Sign in"] },
     { name: "click: navigates", argv: ["click", "Sign in", "--then", "els"], setup: login.slice(0, 2) },

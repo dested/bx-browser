@@ -42,6 +42,14 @@ function options(parts: string[]): string {
   return parts.length === 0 ? "" : `, { ${parts.join(", ")} }`;
 }
 
+/** The dialog answers an action was given, as the flow verbs take them. */
+function answers(c: { accept?: boolean | undefined; answer?: string | undefined }): string {
+  return options([
+    ...(c.accept === true ? ["accept: true"] : []),
+    ...(c.answer === undefined ? [] : [`answer: ${q(c.answer)}`]),
+  ]);
+}
+
 function linesFor(entry: ActionLogEntry, flowName: string): string[] {
   let raw: unknown;
   try {
@@ -57,7 +65,7 @@ function linesFor(entry: ActionLogEntry, flowName: string): string[] {
     case "open":
       return [`await b.open(${q(c.url)});`];
     case "click":
-      return [`await b.click(${q(stable(entry, c.target))});`];
+      return [`await b.click(${q(stable(entry, c.target))}${answers(c)});`];
     case "fill":
       if (entry.text.includes(REDACTED_MARK)) {
         const envVar = passwordEnvVar(flowName);
@@ -68,7 +76,7 @@ function linesFor(entry: ActionLogEntry, flowName: string): string[] {
       }
       return [`await b.fill(${q(stable(entry, c.target))}, ${q(c.value)});`];
     case "press":
-      return [`await b.press(${q(c.key)});`];
+      return [`await b.press(${q(c.key)}${answers(c)});`];
     case "select":
       return [`await b.select(${q(stable(entry, c.target))}, ${q(c.value)});`];
     case "upload":
@@ -112,6 +120,11 @@ function linesFor(entry: ActionLogEntry, flowName: string): string[] {
     // Any js in the log replays: it may have changed state the later steps need.
     case "js":
       return [`await b.js(${q(c.expression)});`];
+    case "viewport": {
+      if (c.width === undefined || c.height === undefined) return [];
+      const opts = [...(c.dpr === undefined ? [] : [`dpr: ${c.dpr}`]), ...(c.touch === true ? ["touch: true"] : [])];
+      return [`await b.viewport(${c.width}, ${c.height}${options(opts)});`];
+    }
     case "back":
       return ["await b.back();"];
     case "reload":

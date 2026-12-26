@@ -15,6 +15,7 @@ import { readFile } from "node:fs/promises";
 
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { formatDialog, renderEl } from "../argv/format.ts";
 import { cmd } from "../client.ts";
 import { parseTarget } from "../client.ts";
 import type {
@@ -78,7 +79,7 @@ async function call<T>(profile: string, c: Cmd): Promise<CmdResult<T>> {
 function renderError(err: BxError): string {
   const near = err.nearMatches ?? [];
   const label = err.code === "ambiguous" ? "candidate" : "did you mean";
-  const lines = near.map((e) => `${label}: [${e.ref}] ${e.role} "${e.name}"`);
+  const lines = near.map((e) => `${label}: ${renderEl(e)}`);
   if (err.code === "ambiguous") {
     lines.push("pass the ref number of the one you mean");
   }
@@ -98,7 +99,8 @@ function renderEls(r: ElsResult): string {
 }
 
 function renderText(r: TextResult): string {
-  return r.truncated ? `${r.text}\n…(truncated)` : r.text;
+  if (!r.truncated) return r.text;
+  return `${r.text}\n…(cut${r.total === undefined ? "" : `: ${r.total} characters in all`}; pass a target to read one part)`;
 }
 
 /** What an action changed, one short line per fact. Absent facts cost nothing. */
@@ -264,7 +266,8 @@ function buildTools(
     // place to keep the tracker current.
     track.note(r.page.url);
     if (r.delta?.newTab !== undefined) pin.adopt(r.delta.newTab.id);
-    const lines = [`ok — ${done}`, ...deltaLines(r)];
+    const lines = [`ok — ${done}`, ...(r.dialogs ?? []).map((d) => formatDialog(d, "agent")), ...deltaLines(r)];
+    if (r.status !== undefined && r.status >= 400) lines.push(`the page answered HTTP ${r.status}`);
     if (r.consoleErrors.length > 0) lines.push(`console errors: ${r.consoleErrors.join(" | ")}`);
     const then = r.then;
     if (then?.els !== undefined) {
@@ -289,11 +292,12 @@ function buildTools(
         const tab = await pin.tab();
         const res = await call<OpenResult>(profile, { cmd: "open", url: args.url, tab });
         if (!res.ok) return say(renderError(res.error));
-        const { page, els, redirectedTo } = res.data;
+        const { page, els, redirectedTo, status } = res.data;
         track.note(page.url);
         scanned.add(page.id);
         const redirect = redirectedTo === undefined ? "" : ` (redirected to ${redirectedTo})`;
-        return say(`${page.title} — ${page.url}${redirect}\n${renderEls(els)}`);
+        const failed = status !== undefined && status >= 400 ? `HTTP ${status}: ` : "";
+        return say(`${failed}${page.title} — ${page.url}${redirect}\n${renderEls(els)}`);
       },
     ),
 
@@ -327,7 +331,11 @@ function buildTools(
     tool(
       "bx_click",
       "Click an element. The result says what changed (navigation, dialog, alerts, focus, new tab).",
-      { target: z.string().describe(TARGET_DESC), then: thenParam },
+      {
+        target: z.string().describe(TARGET_DESC),
+        accept: z.boolean().optional().describe("press OK on a confirm or prompt this click opens; without it, it is cancelled"),
+        then: thenParam,
+      },
       async (args) => {
         const t = toTarget(args.target);
         if (!t.ok) return say(`error (bad_request): ${t.message}`);
@@ -335,6 +343,7 @@ function buildTools(
         const res = await call<ActionResult>(profile, {
           cmd: "click",
           target: t.target,
+          accept: args.accept,
           then: args.then,
           tab,
         });
@@ -712,7 +721,7 @@ function buildTools(
 
     tool("bx_console", "Show this tab's recent console errors and warnings.", {}, async () => {
       const tab = await pin.tab();
-      const res = await call<ConsoleEntry[]>(profile, { cmd: "console", tab });
+      const res = await call<ConsoleEntry[]>(profile, { cmd: "console", page: true, tab });
       if (!res.ok) return say(renderError(res.error));
       const entries = Array.isArray(res.data) ? res.data : [];
       if (entries.length === 0) return say("(no console errors)");

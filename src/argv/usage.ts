@@ -7,29 +7,46 @@ Usage: bx [--profile <name>] [--headless] [--gpu <pref>] [--json] <command> [arg
        bx --chrome <command> [args]      drive the windows you lent bx in your own Chrome
 
 Navigation
-  open <url>                       open a url, then print its interactive elements
+  open <url>                       open a url, then print its interactive elements;
+                                   a page that answers 400 or more says so
   back                             go back in history
   reload                           reload the current page
   tabs                             list open tabs
   tab <n>                          switch to tab n
   tab new [url]                    open a new tab
   tab close [--others|--all]       close the active tab; --others keeps it, --all closes every tab
+  viewport [<w>x<h>|phone|tablet|desktop]
+           [--dpr <n>] [--touch]   the page's size in CSS pixels, for this tab and the
+                                   ones opened after it; no size prints the current
+                                   one. phone = 390x844 --dpr 3 --touch, tablet =
+                                   820x1180 --dpr 2 --touch, desktop = 1280x800, the
+                                   default. --touch makes it a phone to the page:
+                                   <meta name=viewport> counts, pointer: coarse
 
 Observation
-  els [--all] [--filter <text>]    interactive elements as [ref] role "name"
-      [--diff] [--clickables]      --diff: only what changed since the last els;
-                                   --clickables: also cursor:pointer divs
-  text [target] [--md]             visible text of the main content, or of one
-                                   target; --md keeps headings, lists and links
+  els [--filter <text>]            interactive elements as [ref] role "name", with
+      [--all [--from <n>]]         what a field holds (= "Medium") and, for ones that
+      [--diff] [--clickables]      read the same, their row (in "Alpha"). --all: every
+                                   one, a page at a time; --diff: only what changed
+                                   since the last els; --clickables: also
+                                   cursor:pointer divs
+  text [target] [--md] [--from <n>]
+                                   visible text of the main content, or of one
+                                   target. An open dialog comes first. --md keeps
+                                   headings, lists and links; --from reads on from
+                                   where a long text was cut
   snap [path] [--full]             screenshot, downscaled; --full for whole page
        [--el <target>] [--jpeg]    --el crops to one element; a .jpg path or
        [--quality <n>] [--stable]  --quality implies --jpeg; --stable waits for
                                    two identical frames
-  console [--all] [--filter <re>]  console entries (errors + warnings by default)
-          [--all-tabs]
-  net [--failed] [--all]           network requests: xhr, fetch and documents;
-      [--filter <re>] [--all-tabs] --all for every resource type
-  net body <id>                    response body of a request listed by net
+  console [--filter <re>]          errors and warnings of the page on screen
+          [--all [--page]]         --all: every level, every page and tab since bx
+          [--all-tabs]             started; --all --page: every level, this page;
+                                   --all-tabs: the page on screen in every tab
+  net [--failed] [--filter <re>]   the page's requests: xhr, fetch and documents
+      [--all [--page]]             --all: every type, every page and tab;
+      [--all-tabs]                 --all --page: every type, this page
+  net body <id> [--from <n>]       response body of a request listed by net
   js <code | - | @file.js>         run JS in the page: an expression, or statements
                                    whose last expression is the result; - reads
                                    stdin, @file reads a file (no shell quoting)
@@ -57,16 +74,20 @@ Interaction  (<target> = @ref | text:<t> | testid:<id> | label:<l> | role:<role>
   wait <ms | selector | text>      sleep, or wait for a selector or visible text
        | --idle | --gone <target>  ...or until network + DOM are quiet, a target
        | --url <part> | --js <e>   is gone, the url contains <part>, or <e> is truthy
+                                   (prints what <e> ended up as)
   expect <kind> <value>            assert; kind = text | url | visible | not-visible
 
   Every action (click fill press select upload back reload mouse drag key wheel) takes:
   --then els|text|snap             append an observation to the same result
   --until <text>                   after the action, wait for this text to show
+  --accept                         press OK on a confirm or prompt it opens; without
+                                   this they are cancelled, and the result says so
+  --answer <text>                  type this into a prompt it opens and press OK
   --settle <ms>                    cap the post-action settle (0 skips it; by
                                    default it waits for the DOM and the
                                    action's requests to go quiet)
-  and reports what changed: url, title, dialog, alerts, dom +added −removed,
-  focus, a new background tab.
+  and reports what changed: popups, url, an HTTP error, title, dialog, alerts,
+  dom +added −removed, focus, a new tab.
 
 Canvas / coordinates  (games and non-semantic UIs; with --in <target>, x and y
 are relative to that element's top-left, otherwise to the viewport)
@@ -169,8 +190,9 @@ Flags
   --json                           print raw JSON instead of text; exit code unchanged
   -h, --help                       this text, from anywhere in the command line
 
-Output is token-budgeted at the source: els <= 100 elements / 3200 chars, text
-<= 8000 chars, js <= 4000 chars, console and net <= 30 entries each.
+Output is token-budgeted at the source: els <= 100 elements / 3200 chars (--all
+8000 a page), text and net body <= 8000 chars, js <= 4000 chars, console and net
+<= 30 entries each. Anything cut says how much is left and how to get it.
 
 Set BX_TIMING=1 to print each command's wall time to stderr; --json output
 carries the same number as an "ms" field.

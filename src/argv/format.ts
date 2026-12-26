@@ -5,12 +5,16 @@ import type {
   ActionResult,
   ChromeBridgeStatus,
   ConsoleEntry,
+  DialogReport,
   El,
   ElsResult,
+  EntriesResult,
   NetEntry,
   PageInfo,
   StatusResult,
   TabsResult,
+  TextResult,
+  ViewportResult,
 } from "../protocol.ts";
 
 const UPLOAD_NAMES_MAX = 10;
@@ -18,6 +22,28 @@ const UPLOAD_NAMES_MAX = 10;
 function fileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   return bytes < 1_048_576 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1_048_576).toFixed(1)} MB`;
+}
+
+/** How each kind of caller asks for OK. */
+const ANSWER_HINT = {
+  cli: { confirm: "--accept presses OK", prompt: '--answer "<text>" fills it in' },
+  flow: { confirm: "{ accept: true } presses OK", prompt: '{ answer: "<text>" } fills it in' },
+  agent: { confirm: "accept:true presses OK", prompt: "accept:true presses OK" },
+};
+
+/** What became of an alert, confirm or prompt, and how to answer it the other way. */
+export function formatDialog(d: DialogReport, caller: keyof typeof ANSWER_HINT = "cli"): string {
+  const said = `${d.late === true ? "since the last command: " : ""}${d.type} ${JSON.stringify(d.message)}`;
+  if (d.did === "left") return `⚠ ${said} is open on your own tab, waiting for you`;
+  if (d.type === "beforeunload") return `${d.late === true ? "since the last command: " : ""}left the page past its "Leave site?" warning`;
+  if (d.type === "alert") return `! ${said}`;
+  if (d.did === "accepted") return `${said} → ${d.type === "prompt" ? JSON.stringify(d.answer ?? "") : "OK"}`;
+  return `⚠ ${said} was cancelled (${ANSWER_HINT[caller][d.type]})`;
+}
+
+/** A page that answered with an error is the first thing to know about it. */
+export function formatStatus(status: number | undefined): string | null {
+  return status !== undefined && status >= 400 ? `⚠ HTTP ${status}` : null;
 }
 
 export function formatAction(verb: string, detail: string, r: ActionResult): string {
@@ -30,7 +56,11 @@ export function formatAction(verb: string, detail: string, r: ActionResult): str
     if (via === "chooser") lines.push("through the file chooser it opened");
     if (via === "only_input") lines.push("note: nothing matched that target, so bx used the page's only file input");
   }
+  for (const d of r.dialogs ?? []) lines.push(formatDialog(d));
   if (r.navigated) lines.push(`→ ${r.page.url} — ${r.page.title}`);
+  const status = formatStatus(r.status);
+  if (status !== null) lines.push(status);
+  if (r.value !== undefined && r.value !== "true") lines.push(r.value);
   for (const text of r.consoleErrors) lines.push(`⚠ console: ${text}`);
   const d = r.delta;
   if (d) {
@@ -41,14 +71,32 @@ export function formatAction(verb: string, detail: string, r: ActionResult): str
     if (d.added > 0 || d.removed > 0) lines.push(`dom +${d.added} −${d.removed}`);
     if (d.focused !== undefined) lines.push(`focus ${d.focused}`);
     if (d.newTab !== undefined) {
-      lines.push(`new tab ${d.newTab.id}${d.newTab.active ? " (now active)" : " (background)"}: ${d.newTab.url}`);
+      const { index, active, url } = d.newTab;
+      lines.push(`new tab ${index}${active ? " (now active)" : ` (in the background: bx tab ${index})`}: ${url}`);
     }
   }
   const then = r.then;
   if (then?.els) lines.push("", then.els.rendered.trim() || "(no interactive elements)");
-  if (then?.text) lines.push("", then.text.truncated ? `${then.text.text}\n…(truncated)` : then.text.text);
+  if (then?.text) lines.push("", renderText(then.text));
   if (then?.snap) lines.push(`saved ${then.snap.path} (${then.snap.width}x${then.snap.height})`);
   return lines.join("\n");
+}
+
+function count(n: number): string {
+  return n.toLocaleString("en-US");
+}
+
+/** The line that closes a cut-off text: how much of it that was, and how to get the rest. */
+export function moreText(part: { truncated: boolean; from?: number; total?: number }, length: number): string {
+  if (!part.truncated) return "";
+  // A daemon from before 2026-12-25 doesn't say how long the whole is.
+  if (part.total === undefined) return "\n…(cut off)";
+  const next = (part.from ?? 0) + length;
+  return `\n…(cut at ${count(next)} of ${count(part.total)} characters: --from ${next} for the rest)`;
+}
+
+export function renderText(r: TextResult): string {
+  return `${r.text}${moreText(r, r.text.length)}`;
 }
 
 function seconds(ms: number): string {
@@ -56,7 +104,8 @@ function seconds(ms: number): string {
 }
 
 export function formatConsoleEntry(e: ConsoleEntry): string {
-  return `[${e.level}] ${seconds(e.t)} ${e.text}`;
+  const source = e.source === undefined ? "" : ` (${shortUrl(e.source)})`;
+  return `[${e.level}] ${seconds(e.t)} ${e.text}${source}${e.earlier === true ? ` [earlier page ${shortUrl(e.url)}]` : ""}`;
 }
 
 // Loopback URLs are shown path-only; anything off-host keeps its origin so a
@@ -76,12 +125,21 @@ function shortUrl(url: string): string {
 export function formatNetEntry(e: NetEntry): string {
   const status = e.status === 0 ? "ERR" : String(e.status);
   const id = e.id === undefined ? "" : `#${e.id} `;
-  return `${id}${e.method} ${status} ${Math.round(e.ms)}ms ${shortUrl(e.url)}`;
+  return `${id}${e.method} ${status} ${Math.round(e.ms)}ms ${shortUrl(e.url)}${e.earlier === true ? " [earlier page]" : ""}`;
 }
 
+/** One element, everywhere bx lists one: `[7] button "Edit" in "Alpha" (focused)`, `[4] combobox "Size" = "Medium"`. */
 export function renderEl(el: El): string {
-  const state = el.state.length > 0 ? ` (${el.state.join(", ")})` : "";
-  return `[${el.ref}] ${el.role || el.tag} ${JSON.stringify(el.name)}${state}`;
+  const label = el.name ? `"${el.name}"` : el.testid ? `{${el.testid}}` : el.id ? `#${el.id}` : `<${el.tag}>`;
+  const marks = [...el.state];
+  if (el.dialog) marks.push("dialog");
+  if (el.frame !== undefined) marks.push(`frame "${el.frame}"`);
+  return (
+    `[${el.ref}] ${el.role || el.tag} ${label}` +
+    (el.within === undefined ? "" : ` in "${el.within}"`) +
+    (el.value === undefined ? "" : ` = "${el.value}"`) +
+    (marks.length > 0 ? ` (${marks.join(", ")})` : "")
+  );
 }
 
 export function renderPage(p: PageInfo): string {
@@ -107,13 +165,20 @@ export function renderEls(data: ElsResult): string {
         (diff.removed.length > 0 ? ` (gone: ${diff.removed.map((r) => `@${r}`).join(" ")})` : "");
   let body: string;
   if (rendered.length === 0) body = head === undefined ? "(no interactive elements)" : "(nothing new)";
-  else body = data.truncated ? `${rendered}\n…(${data.total} total, list truncated)` : rendered;
+  else body = rendered;
   return head === undefined ? body : `${head}\n${body}`;
 }
 
-export function renderEntries<T>(entries: T[], format: (entry: T) => string): string {
-  if (entries.length === 0) return "(none)";
-  return entries.map(format).join("\n");
+/** Console or net entries, and what the listing left out. */
+export function renderEntries<T>(found: EntriesResult<T>, format: (entry: T) => string): string {
+  const { entries, older, elsewhere } = found;
+  const others = `${elsewhere} on earlier pages or other tabs: --all`;
+  if (entries.length === 0) return elsewhere > 0 ? `(none on this page; ${others})` : "(none)";
+  return [
+    ...(older > 0 ? [`(${older} older not shown: --filter <text>)`] : []),
+    ...entries.map(format),
+    ...(elsewhere > 0 ? [`(${others})`] : []),
+  ].join("\n");
 }
 
 function renderBridge(c: ChromeBridgeStatus): string[] {
@@ -139,6 +204,12 @@ function fmtDuration(ms: number): string {
   return minutes > 0 ? `${minutes}m${seconds}s` : `${seconds}s`;
 }
 
+export function renderViewport(v: ViewportResult): string {
+  // Chrome works its pixel ratio out in floats: 3 reads back as 3.0000000298.
+  const dpr = Math.round(v.dpr * 100) / 100;
+  return `${v.width}x${v.height}${dpr === 1 ? "" : ` at ${dpr}x`}${v.touch ? ", touch" : ""}`;
+}
+
 export function renderStatus(s: StatusResult): string {
   const lines = [
     `profile   ${s.profile}${s.chrome ? " (your Chrome, lent windows only)" : s.headless ? " (headless)" : ""}`,
@@ -149,6 +220,7 @@ export function renderStatus(s: StatusResult): string {
     ...(s.chromeArgs ? [`chrome    ${s.chromeArgs.join(" ")}`] : []),
     `recording ${s.recording ?? "none"}`,
     ...(s.relaunches > 0 ? [`relaunched ${s.relaunches}× after the browser closed`] : []),
+    ...(s.viewport ? [`viewport  ${renderViewport(s.viewport)}`] : []),
     `tabs      ${s.pages.length}`,
   ];
   for (const page of s.pages) lines.push(`  ${renderPage(page)}`);

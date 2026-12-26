@@ -99,6 +99,12 @@ export interface El {
   id?: string; // element id when present
   frame?: string; // set for elements inside a same-origin iframe: the frame's name or src
   dialog?: boolean; // inside the open modal/dialog (listed first)
+  // What a select, combobox or text field holds now, max 60 chars; absent when
+  // empty. A password, card number or one-time code is "•••".
+  value?: string;
+  // Set when several listed elements share a role and name: the heading or
+  // first text of the row or card this one sits in.
+  within?: string;
 }
 
 // Refs (daemon/resolve.ts): each page's `window.__bx` maps ref → WeakRef(element), so a
@@ -114,6 +120,7 @@ export interface El {
 export const BUDGET = {
   ELS_MAX_ELEMENTS: 100,
   ELS_MAX_CHARS: 3200, // ~800 tokens
+  ELS_ALL_MAX_CHARS: 8000, // one page of els --all; --from continues it
   TEXT_MAX_CHARS: 8000, // ~2000 tokens
   JS_MAX_CHARS: 4000,
   CONSOLE_MAX_ENTRIES: 30,
@@ -144,17 +151,32 @@ const tabPin = { tab: z.number().int().nonnegative().optional() };
 // then: append an observation to the same result (ActionResult.then).
 // until: after settling, wait for this text to be visible (timeoutMs applies);
 // the action fails with `timeout` when it never shows.
+// accept, answer: what to do with an alert/confirm/prompt that opens during the
+// action. Without either, confirm and prompt are cancelled. accept presses OK (a
+// prompt keeps its default text); answer types into a prompt and presses OK.
+// Every dialog is reported in ActionResult.dialogs either way.
 const actionOpts = {
   settle: z.number().int().nonnegative().optional(),
   then: z.enum(["els", "text", "snap"]).optional(),
   until: z.string().min(1).optional(),
+  accept: z.boolean().optional(),
+  answer: z.string().optional(),
+};
+
+// console and net. page: only the document on screen (what the CLI asks for);
+// without it, everything the buffer holds for the pinned tab, or for every tab.
+// counted: answer with an EntriesResult instead of a bare array.
+const entryScope = {
+  page: z.boolean().optional(),
+  counted: z.boolean().optional(),
 };
 
 export const CmdSchema = z.discriminatedUnion("cmd", [
   z.object({ cmd: z.literal("open"), url: z.string(), ...tabPin }),
   z.object({
     cmd: z.literal("els"),
-    all: z.boolean().optional(),
+    all: z.boolean().optional(), // every element, ELS_ALL_MAX_CHARS at a time
+    from: z.number().int().nonnegative().optional(), // with all: skip this many first
     filter: z.string().optional(),
     diff: z.boolean().optional(), // only what changed since this tab's last scan (ElsResult.diff)
     clickables: z.boolean().optional(), // also list cursor:pointer elements with no role
@@ -205,7 +227,8 @@ export const CmdSchema = z.discriminatedUnion("cmd", [
     idle: z.boolean().optional(), // network and DOM quiet for 500 ms
     gone: TargetSchema.optional(), // wait until this target is no longer visible
     url: z.string().optional(), // wait until the URL contains this
-    js: z.string().optional(), // wait until this expression is truthy
+    js: z.string().optional(), // wait until this expression is truthy (ActionResult.value)
+    pollMs: z.number().int().min(20).optional(), // js only: default 100
     timeoutMs: z.number().optional(),
     ...tabPin,
   }),
@@ -231,6 +254,7 @@ export const CmdSchema = z.discriminatedUnion("cmd", [
     selector: z.string().optional(), // legacy; target wins when both are set
     target: TargetSchema.optional(), // no target: main/[role=main] if present, else body
     md: z.boolean().optional(), // headings, lists and links as compact markdown
+    from: z.number().int().nonnegative().optional(), // start at this character
     timeoutMs: z.number().optional(),
     ...tabPin,
   }),
@@ -238,7 +262,8 @@ export const CmdSchema = z.discriminatedUnion("cmd", [
     cmd: z.literal("console"),
     all: z.boolean().optional(), // default: errors + warnings only
     filter: z.string().optional(), // regex source; an invalid regex matches as plain text
-    allTabs: z.boolean().optional(), // a pinned command sees only its tab unless set
+    allTabs: z.boolean().optional(), // every tab, not just the pinned (or, with page, the active) one
+    ...entryScope,
     ...tabPin,
   }),
   z.object({
@@ -247,11 +272,16 @@ export const CmdSchema = z.discriminatedUnion("cmd", [
     filter: z.string().optional(), // regex source matched against url; invalid → plain text
     all: z.boolean().optional(), // every resource type; default xhr, fetch and document
     allTabs: z.boolean().optional(),
+    ...entryScope,
     ...tabPin,
   }),
   // Response body of one NetEntry (by id), fetched on demand while the page
   // that made it is still open. Text bodies only; capped at TEXT_MAX_CHARS.
-  z.object({ cmd: z.literal("netBody"), id: z.number().int().nonnegative() }),
+  z.object({
+    cmd: z.literal("netBody"),
+    id: z.number().int().nonnegative(),
+    from: z.number().int().nonnegative().optional(), // start at this character
+  }),
   z.object({ cmd: z.literal("js"), expression: z.string(), ...tabPin }),
   // Install an in-page controller and poll a predicate — entirely daemon-side,
   // zero model turns while it runs. THE primitive for driving real-time games:
@@ -313,6 +343,19 @@ export const CmdSchema = z.discriminatedUnion("cmd", [
     y: z.number().optional(),
     in: TargetSchema.optional(),
     ...actionOpts,
+    ...tabPin,
+  }),
+  // The page's size in CSS pixels, for phone and tablet layouts. Without a pin it
+  // is also what tabs opened from now on start with; a pinned one sets its own tab
+  // only. dpr: device pixel ratio (default 1). touch: a touch screen, and the phone
+  // layout rules that go with it (<meta name=viewport> counts, pointer: coarse).
+  // No width: report the size and change nothing. Not under --chrome.
+  z.object({
+    cmd: z.literal("viewport"),
+    width: z.number().int().min(100).max(7680).optional(),
+    height: z.number().int().min(100).max(7680).optional(),
+    dpr: z.number().min(0.5).max(5).optional(),
+    touch: z.boolean().optional(),
     ...tabPin,
   }),
   z.object({ cmd: z.literal("tabs") }),
@@ -414,11 +457,14 @@ export interface OpenResult {
   page: PageInfo;
   els: ElsResult;
   redirectedTo?: string; // final URL when the page redirected itself after load
+  status?: number; // HTTP status of the page; absent for data:, about: and the like
+  dialogs?: DialogReport[];
 }
 export interface ElsResult {
   generation: number; // this tab's scan count (refs no longer expire per scan)
   els: El[];
   total: number; // total interactive found (may exceed els.length)
+  from?: number; // els --all --from: how many were skipped before els[0]
   truncated: boolean;
   rendered: string; // preformatted lines: `[3] button "Save changes"` — print as-is
   // els --diff: changes since this tab's previous scan (els/rendered then hold
@@ -437,6 +483,15 @@ export interface ActionDelta {
   focused?: string; // the focused element afterwards, as `role "name"`
   newTab?: PageInfo; // a popup/tab this action opened; active when the acting tab was active (O2)
 }
+// An alert, confirm, prompt or "Leave site?" the page opened, and what became of it.
+export interface DialogReport {
+  type: "alert" | "confirm" | "prompt" | "beforeunload";
+  message: string; // capped 300 chars
+  // left: bx --chrome, on Sal's own tab. bx never answers those; it is still open.
+  did: "accepted" | "cancelled" | "left";
+  answer?: string; // the text a prompt was given
+  late?: true; // it opened after the previous command answered, not during this one
+}
 export interface UploadedFile { name: string; bytes: number }
 export interface UploadReport {
   files: UploadedFile[]; // what the input received, read in the page
@@ -451,6 +506,9 @@ export interface ActionResult {
   consoleErrors: string[]; // NEW console errors emitted during the action (max 5)
   settledMs: number; // adaptive settle wait after the action (0 when skipped)
   delta?: ActionDelta;
+  status?: number; // HTTP status, when the action loaded a new page
+  dialogs?: DialogReport[]; // every dialog the page opened, in order
+  value?: string; // wait js: what the expression ended up as, JSON like JsResult.value
   upload?: UploadReport; // upload only
   then?: { els?: ElsResult; text?: TextResult; snap?: SnapResult }; // per the action's `then`
 }
@@ -462,13 +520,22 @@ export interface SnapResult {
   bytes: number;
   format?: "png" | "jpeg";
 }
-export interface TextResult { text: string; truncated: boolean }
+export interface TextResult {
+  // An open dialog's own text comes first, under "[open dialog]"; the page follows "[page behind it]".
+  text: string;
+  truncated: boolean; // more follows: ask again with from = from + text.length
+  total?: number; // characters in the whole text
+  from?: number; // where `text` starts in it
+}
 export interface ConsoleEntry {
   t: number; // ms since daemon start
   tab?: number; // stable page id that logged it
   level: "log" | "info" | "warn" | "error" | "pageerror";
   text: string; // capped 400 chars
   url: string; // page url at time of entry
+  source?: string; // the script line or resource it came from: url[:line]
+  doc?: number; // which of its tab's documents logged it; grows with every page load
+  earlier?: true; // logged by a page its tab has since left (or by a closed tab)
 }
 export interface NetEntry {
   id?: number; // for netBody
@@ -480,8 +547,16 @@ export interface NetEntry {
   status: number; // 0 = failed/aborted
   ms: number; // duration
   failed: boolean;
+  doc?: number; // which of its tab's documents asked for it
+  earlier?: true; // asked for by a page its tab has since left (or by a closed tab)
 }
-export interface JsResult { value: string; truncated: boolean } // always valid JSON
+// console and net with `counted`.
+export interface EntriesResult<T> {
+  entries: T[]; // the newest CONSOLE_MAX_ENTRIES / NET_MAX_ENTRIES
+  older: number; // matched too, but past that cap
+  elsewhere: number; // matched too, but on an earlier page or another tab
+}
+export interface JsResult { value: string; truncated: boolean; dialogs?: DialogReport[] } // always valid JSON
 export interface NetBodyResult {
   id: number;
   url: string;
@@ -489,6 +564,8 @@ export interface NetBodyResult {
   contentType: string;
   body: string;
   truncated: boolean;
+  total?: number; // characters in the whole body
+  from?: number; // where `body` starts in it
 }
 export interface DriveResult {
   satisfied: boolean; // until became truthy before the timeout
@@ -498,9 +575,17 @@ export interface DriveResult {
   // when every poll threw, the last error message instead.
   finalValue: string;
   page: PageInfo;
+  dialogs?: DialogReport[];
 }
-// created: set by tabNew — the page it made
-export interface TabsResult { pages: PageInfo[]; created?: PageInfo }
+// Read from the page itself, so it is what the page sees.
+export interface ViewportResult {
+  width: number;
+  height: number;
+  dpr: number;
+  touch: boolean;
+}
+// created: set by tabNew — the page it made; status: its HTTP status, when it had a url
+export interface TabsResult { pages: PageInfo[]; created?: PageInfo; status?: number }
 export interface RecordStartResult {
   slug: string;
   tab: number; // the tab being captured
@@ -556,10 +641,11 @@ export interface StatusResult {
   recording: string | null; // slug when recording
   uptimeMs: number;
   relaunches: number; // browser relaunches since daemon start (self-heal)
+  viewport?: ViewportResult; // the active tab's, when `bx viewport` changed it
 }
 
 // Action log: appended for every state-changing command (open, click, fill,
-// press, select, upload, mouse, drag, key, wheel, drive, back, reload, tabNew,
+// press, select, upload, mouse, drag, key, wheel, drive, back, reload, viewport, tabNew,
 // tabSelect, tabClose, js — flows replay js steps, which may set state) and for every
 // PASSING expect (failing expects are exploration noise and are not logged).
 // Used for flow synthesis and as the recording "transcript" — passing expects

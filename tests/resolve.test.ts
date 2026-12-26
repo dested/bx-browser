@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import type { BrowserContext, Page } from "playwright-core";
 
 import { BX_DIR_NAME, PROFILES_DIR } from "../src/constants.ts";
+import { countOf, untilSeen } from "../src/daemon/input.ts";
 import { seedOsPasswordCheck } from "../src/daemon/osPassword.ts";
 import { ResolveError, resolveTarget, scanEls } from "../src/daemon/resolve.ts";
 import type { El, Target } from "../src/protocol.ts";
@@ -91,6 +92,108 @@ const SCENARIOS: Record<string, Scenario> = {
     const second = err.nearMatches?.[1];
     assert.ok(second);
     assert.equal(await clickHit(page, { ref: second.ref }), "b");
+  },
+
+  "input: a click Chrome swallows is sent again, once it can land, and never twice": async (newPage) => {
+    const page = await newPage(`<button onclick="window.n=(window.n||0)+1">Go</button>
+      <script>addEventListener("pointerdown", (e) => e.stopImmediatePropagation(), true)</script>`);
+    const cdp = await page.context().newCDPSession(page);
+    const drop = (ignore: boolean): Promise<unknown> => cdp.send("Input.setIgnoreInputEvents", { ignore });
+    const box = await page.locator("button").boundingBox();
+    assert.ok(box);
+    const at = { x: box.x + 5, y: box.y + 5 };
+    let sent = 0;
+    const click = (): Promise<void> =>
+      untilSeen(page, "pointerdown", async () => {
+        const before = await page.evaluate(countOf, { type: "pointerdown" as const, at });
+        sent++;
+        await page.mouse.click(at.x, at.y);
+        return before;
+      });
+    const landed = (): Promise<unknown> => page.evaluate(() => Reflect.get(window, "n") ?? 0);
+
+    // The page's own listener swallows pointerdown; that still counts as seen.
+    await click();
+    assert.deepEqual([sent, await landed()], [1, 1]);
+
+    await drop(true);
+    setTimeout(() => void drop(false), 100);
+    await click();
+    assert.deepEqual([sent, await landed()], [3, 2]);
+
+    await drop(true);
+    await assert.rejects(click(), (err: unknown) => {
+      assert.match(String(Reflect.get(Object(err), "message")), /took the click 3 times but the page was never sent it/);
+      return true;
+    });
+    await drop(false);
+    assert.equal(await landed(), 2);
+
+    // Inside a frame the count is the frame's: bx can't tell, so it sends once.
+    const framed = await newPage(`<iframe srcdoc="<button>In</button>" style="position:absolute;left:0;top:0;width:200px;height:80px"></iframe>`);
+    assert.equal(await framed.evaluate(countOf, { type: "pointerdown" as const, at: { x: 20, y: 20 } }), null);
+  },
+
+  "els: fields show what they hold, and secrets only that they are filled": async (newPage) => {
+    const page = await newPage(`
+      <label>Size <select><option value="s">Small</option><option value="m" selected>Medium</option></select></label>
+      <label>Email <input value="me@x.test"></label><label>Empty <input></label>
+      <label>Password <input type="password" value="hunter2"></label>
+      <label>Card <input autocomplete="cc-number" value="4242424242424242"></label>
+      <button role="combobox" aria-label="Plan">Family</button><button role="combobox">Monthly</button>`);
+    const { els, rendered } = await scanEls(page);
+    assert.equal(byName(els, "Size").value, "Medium");
+    assert.equal(byName(els, "Email").value, "me@x.test");
+    assert.equal(byName(els, "Empty").value, undefined);
+    assert.equal(byName(els, "Password").value, "•••");
+    assert.equal(byName(els, "Card").value, "•••");
+    assert.equal(byName(els, "Plan").value, "Family");
+    assert.equal(byName(els, "Monthly").value, undefined); // its name says it already
+    assert.doesNotMatch(rendered, /hunter2|4242/);
+    assert.match(rendered, /combobox "Size" = "Medium"/);
+    // A value typed since the last scan is a change.
+    await page.fill("input >> nth=0", "you@x.test");
+    const diff = await scanEls(page, { diff: true });
+    assert.deepEqual(diff.els.map((e) => [e.name, e.value]), [["Email", "you@x.test"]]);
+  },
+
+  "els: buttons that read the same say which row or card they are in": async (newPage) => {
+    const row = (name: string): string => `<tr><td>1</td><td><a href="#">${name}</a></td><td><button>Edit</button> <button>Delete</button></td></tr>`;
+    const card = (name: string): string => `<div><p>New</p><h3>${name}</h3><button>Open</button></div>`;
+    const page = await newPage(`<table>${row("Alpha")}${row("Beta")}</table>${card("One")}${card("Two")}<button>Only</button>`);
+    const { els, rendered } = await scanEls(page);
+    const where = (name: string): (string | undefined)[] => els.filter((e) => e.name === name).map((e) => e.within);
+    assert.deepEqual(where("Edit"), ["1 Alpha", "1 Beta"]);
+    assert.deepEqual(where("Open"), ["One", "Two"]);
+    assert.deepEqual(where("Only"), [undefined]);
+    assert.match(rendered, /button "Edit" in "1 Beta"/);
+    const err = await failure(page, { text: "Delete" });
+    assert.deepEqual(err.nearMatches?.map((e) => e.within), ["1 Alpha", "1 Beta"]);
+    // The same words on every one would tell nothing apart.
+    const same = await newPage(`<div><i>x y</i><button>Go</button></div><div><i>x y</i><button>Go</button></div>`);
+    assert.deepEqual((await scanEls(same)).els.map((e) => e.within), [undefined, undefined]);
+  },
+
+  "els --all: every element, a page at a time": async (newPage) => {
+    const page = await newPage(Array.from({ length: 700 }, (_, i) => `<button>Button ${i}</button>`).join(""));
+    const names = new Set<string>();
+    let from = 0;
+    let pages = 0;
+    for (;;) {
+      const r = await scanEls(page, { all: true, from });
+      assert.ok(r.rendered.length <= 8000, `page of ${r.rendered.length} chars`);
+      for (const el of r.els) names.add(el.name);
+      from += r.els.length;
+      pages++;
+      if (!r.truncated) break;
+      assert.match(r.rendered, new RegExp(`\\(\\+${700 - from} more: --all --from ${from}, or --filter <text>\\)$`));
+    }
+    assert.equal(names.size, 700);
+    assert.ok(pages > 1);
+    // Having seen every page, nothing is new.
+    const diff = await scanEls(page, { diff: true });
+    assert.equal(diff.els.length, 0);
+    assert.match((await scanEls(page, { from: 9999 })).rendered, /nothing from 9999 on: 700 in all/);
   },
 
   "C1: exact beats prefix even off screen; viewport breaks a tie; exact drops prefixes": async (newPage) => {

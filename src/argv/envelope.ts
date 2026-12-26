@@ -31,18 +31,16 @@ function isErrorCode(v: unknown): v is BxError["code"] {
 
 function toEl(v: unknown): El | null {
   if (!isRecord(v)) return null;
-  const { ref, tag, role, name, state, testid, id } = v;
+  const { ref, tag, role, name, state } = v;
   if (typeof ref !== "number" || typeof tag !== "string" || typeof role !== "string") return null;
   if (typeof name !== "string" || !Array.isArray(state)) return null;
-  return {
-    ref,
-    tag,
-    role,
-    name,
-    state: state.filter((x): x is string => typeof x === "string"),
-    testid: typeof testid === "string" ? testid : undefined,
-    id: typeof id === "string" ? id : undefined,
-  };
+  const el: El = { ref, tag, role, name, state: state.filter((x): x is string => typeof x === "string") };
+  for (const key of ["testid", "id", "frame", "value", "within"] as const) {
+    const text = v[key];
+    if (typeof text === "string") el[key] = text;
+  }
+  if (v.dialog === true) el.dialog = true;
+  return el;
 }
 
 export type Envelope =

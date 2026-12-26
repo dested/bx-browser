@@ -107,6 +107,9 @@ export async function runFlow(
         lastLabel = label;
         process.stdout.write(`  • ${label} (${ms}ms)\n`);
       },
+      onNote(text) {
+        process.stdout.write(`    ${text}\n`);
+      },
     },
     // A recording captures the tab the flow drives, which must be in front to paint.
     { headless: opts.headless, background: !opts.record },

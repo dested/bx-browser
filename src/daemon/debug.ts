@@ -89,6 +89,8 @@ export function summarizeCmd(cmd: Cmd): string {
       return oneLine(`key ${cmd.action} ${cmd.key}`);
     case "wheel":
       return `wheel ${cmd.deltaY}`;
+    case "viewport":
+      return cmd.width === undefined ? "viewport" : `viewport ${cmd.width}x${cmd.height ?? 0}`;
     case "tabNew":
       return oneLine(`tab new${cmd.url ? ` ${cmd.url}` : ""}${cmd.background ? " (background)" : ""}`);
     case "tabSelect":

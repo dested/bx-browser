@@ -22,9 +22,11 @@ import {
   type DebugPage,
   type DebugPageMetrics,
   type DebugResult,
+  type DialogReport,
   type DriveResult,
   type El,
   type ElsResult,
+  type EntriesResult,
   type ExpectResult,
   type JsResult,
   type NetBodyResult,
@@ -36,12 +38,15 @@ import {
   type TabsResult,
   type Target,
   type TextResult,
+  type ViewportResult,
 } from "../protocol.ts";
+import { formatDialog } from "../argv/format.ts";
 import { ACTION_LOG_CAP, ActionLog } from "./actionLog.ts";
+import { countOf, untilSeen, type EventCount } from "./input.ts";
 import { nearMatches, refCount, resolveTarget as resolveIn, scanEls } from "./resolve.ts";
 import { type GpuChoice, GpuError, resolveGpu } from "./gpu.ts";
 import { seedOsPasswordCheck } from "./osPassword.ts";
-import { jsFunctionSource, jsProgram, jsSyntaxError } from "./serialize.ts";
+import { jsPollProgram, jsProgram, jsSyntaxError } from "./serialize.ts";
 import {
   attachObservers,
   createBuffers,
@@ -50,6 +55,7 @@ import {
   newErrorsSince,
   queryConsole,
   queryNet,
+  textPart,
   type Buffers,
 } from "./observe.ts";
 import { clearProfileLocks, describeClear } from "./orphans.ts";
@@ -62,11 +68,13 @@ import type { Browser, BrowserContext, CDPSession, Dialog, ElementHandle, Locato
 type CmdOf<K extends Cmd["cmd"]> = Extract<Cmd, { cmd: K }>;
 type ActionThen = NonNullable<CmdOf<"click">["then"]>;
 
-/** An action command's `then`, `until` and timeout (A2); none for the rest. */
-function actionExtras(cmd: Cmd | null): { then?: ActionThen; until?: string; timeoutMs?: number } {
+/** An action command's `then`, `until`, dialog answers and timeout (A2); none for the rest. */
+function actionExtras(cmd: Cmd | null): { then?: ActionThen; until?: string; timeoutMs?: number; accept?: boolean; answer?: string } {
   // Parsed commands omit absent keys, so each is looked up on its own.
   if (cmd === null) return {};
   return {
+    accept: "accept" in cmd ? cmd.accept : undefined,
+    answer: "answer" in cmd ? cmd.answer : undefined,
     then: "then" in cmd ? cmd.then : undefined,
     until: "until" in cmd ? cmd.until : undefined,
     timeoutMs: "timeoutMs" in cmd ? cmd.timeoutMs : undefined,
@@ -96,7 +104,12 @@ interface Performed {
   stableTarget?: string;
   /** The command carried a password; runAction redacts it from the log. */
   secret?: boolean;
+  /** wait --js: what the expression ended up as, serialized. */
+  value?: string;
 }
+
+// What a page gets until `bx viewport` says otherwise.
+const DEFAULT_VIEW: ViewportResult = { width: 1280, height: 800, dpr: 1, touch: false };
 
 // Adaptive settle (S1): quiet window and default cap.
 const QUIET_MS = 50;
@@ -118,11 +131,13 @@ function normalizeUrl(url: string): string {
   }
 }
 
-// A2: what an action changed. New text in a live region is an alert; an open
-// <dialog> or a visible aria-modal is a dialog.
+// Radix and shadcn dialogs carry role="dialog" alone: no <dialog>, no aria-modal.
+const DIALOGS = 'dialog[open], [aria-modal="true"], [role="dialog"], [role="alertdialog"]';
+// A2: what an action changed. New text in a live region is an alert; anything
+// matching DIALOGS and visible is a dialog.
 const DELTA_SPEC: DeltaSpec = {
   live: '[role="alert"], [role="status"], [aria-live]:not([aria-live="off"])',
-  modal: 'dialog[open], [aria-modal="true"]',
+  modal: DIALOGS,
   textMax: 200,
 };
 const DELTA_ALERTS_MAX = 3;
@@ -382,7 +397,7 @@ function noOption(want: string, stable: string, labels: string[]): { code: "targ
  * blocks, everything else inline. Hidden subtrees are skipped; the walk stops
  * once `max` characters are out.
  */
-function toMarkdown(root: Element, max: number): { text: string; truncated: boolean } {
+function toMarkdown(root: Element, max: number): string {
   const SKIP = new Set(["script", "style", "noscript", "template", "svg", "canvas", "iframe", "head", "select", "option"]);
   const BLOCK = new Set([
     "address", "article", "aside", "blockquote", "body", "dd", "details", "dialog", "div", "dl", "dt", "fieldset",
@@ -485,18 +500,32 @@ function toMarkdown(root: Element, max: number): { text: string; truncated: bool
     const tight = prev !== undefined && /^\s*- /.test(prev) && /^\s*- /.test(b);
     text += i === 0 ? b : tight ? `\n${b}` : `\n\n${b}`;
   });
-  const truncated = text.length > max;
-  return { text: truncated ? text.slice(0, max) : text, truncated };
+  return text;
 }
+
+/** In-page: is this dialog on screen, and is it the outermost one there? */
+function dialogShown(el: Element, dialogs: string): boolean {
+  if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+  if (el.closest('[aria-hidden="true"], [inert]') !== null) return false;
+  if (el.parentElement?.closest(dialogs)?.checkVisibility() === true) return false;
+  const r = el.getBoundingClientRect();
+  // Off-canvas drawers keep their role while closed.
+  return r.width > 0 && r.height > 0 && r.top < innerHeight && r.bottom > 0 && r.left < innerWidth && r.right > 0;
+}
+// A page's whole text is read up to here, then handed out TEXT_MAX_CHARS at a time.
+const TEXT_READ_MAX = 2_000_000;
 
 /**
  * In-page (K1): the viewport point to click `el` at, or null when a plain
  * mouse click there might miss: not visible, disabled, it or an ancestor is
  * animating, its center is off screen or under another element, or it sits
- * in a frame (frame coordinates are not page coordinates).
+ * in a frame (frame coordinates are not page coordinates). With it, how many
+ * clicks the page has been sent so far, for untilSeen.
  */
-function clickPoint(el: Element): { x: number; y: number } | null {
+function clickPoint(el: Element): { x: number; y: number; count: EventCount | null } | null {
   if (window !== window.top) return null;
+  // Zoomed out to fit (a page too wide for a phone): these are not the mouse's coordinates.
+  if (window.visualViewport && window.visualViewport.scale !== 1) return null;
   // The parent, or the shadow host when n is a shadow root's top element.
   const up = (n: Element): Element | null => {
     if (n.parentElement) return n.parentElement;
@@ -523,7 +552,9 @@ function clickPoint(el: Element): { x: number; y: number } | null {
   }
   // The hit must be el or inside it, crossing shadow boundaries upward.
   for (let n: Element | null = hit; n; n = up(n)) {
-    if (n === el) return { x, y };
+    if (n !== el) continue;
+    const framed = hit !== null && /^(iframe|frame|object|embed)$/.test(hit.localName);
+    return { x, y, count: framed ? null : { doc: performance.timeOrigin, n: performance.eventCounts.get("pointerdown") ?? 0 } };
   }
   return null;
 }
@@ -695,6 +726,16 @@ function errorMessage(err: unknown): string {
   return String(err);
 }
 
+/** The same error with `note` after its message. */
+function withNote(err: unknown, note: string): unknown {
+  if (note === "") return err;
+  if (err instanceof Error) {
+    err.message = `${err.message}\n${note}`;
+    return err;
+  }
+  return typeof err === "object" && err !== null ? { ...err, message: `${errorMessage(err)}\n${note}` } : `${String(err)}\n${note}`;
+}
+
 export class Session {
   readonly profile: string;
   readonly headless: boolean;
@@ -718,9 +759,18 @@ export class Session {
    * auto-dismiss (a "Leave site?" on unsaved work, his confirm()s).
    */
   private readonly bxOpened = new WeakSet<Page>();
-  private readonly leaveDialog = (dialog: Dialog): void => {
-    console.log(`[${new Date().toISOString()}] left a ${dialog.type()} dialog for you on your own tab: ${dialog.message().slice(0, 120)}`);
-  };
+  /** Dialogs each page opened that no result has reported yet. */
+  private readonly dialogs = new WeakMap<Page, DialogReport[]>();
+  /** How the action running on a page wants its dialogs answered (--accept, --answer). */
+  private readonly dialogAnswers = new WeakMap<Page, { accept?: boolean | undefined; answer?: string | undefined }>();
+  /** The last page load each tab's main frame got an answer for. */
+  private readonly pageLoads = new WeakMap<Page, { status: number }>();
+  /** `bx viewport` without a pin: what tabs opened from now on start with. */
+  private view = DEFAULT_VIEW;
+  /** Each tab's own `bx viewport`; absent means it never had one. */
+  private readonly views = new WeakMap<Page, ViewportResult>();
+  /** Screenshot pixels per CSS pixel at scale 1, where Chrome gives more than one (a scaled display). */
+  private readonly snapPixels = new WeakMap<Page, number>();
   private context: BrowserContext | null = null;
   /** In-flight launch, shared so concurrent commands start one browser. */
   private launching: Promise<BrowserContext> | null = null;
@@ -913,7 +963,7 @@ export class Session {
       // Playwright adds --no-sandbox unless this is true, and bx browses arbitrary sites.
       chromiumSandbox: true,
       headless: this.headless,
-      viewport: { width: 1280, height: 800 },
+      viewport: { width: DEFAULT_VIEW.width, height: DEFAULT_VIEW.height },
       // 64 MB: an uncapped disk cache is most of a profile's ~84 MB.
       args: ["--disk-cache-size=67108864", ...(this.gpuChoice ? [this.gpuChoice.arg] : []), ...this.chromeArgs],
       ...(this.sound ? { ignoreDefaultArgs: ["--mute-audio"] } : {}),
@@ -930,7 +980,10 @@ export class Session {
       context = await chromium.launchPersistentContext(this.profileDir, options);
     }
     this.context = context;
-    for (const page of context.pages()) this.track(page);
+    for (const page of context.pages()) {
+      this.track(page);
+      await this.startView(page, this.view);
+    }
     context.on("page", (page) => this.onNewPage(page));
     // Deliberate closes (shutdown) drop this.context
     // first, so only an unexpected close gets past the check.
@@ -1064,7 +1117,7 @@ export class Session {
     return read;
   }
 
-  /** context.newPage() for every tab bx opens itself (in --chrome they keep the dialog auto-dismiss). */
+  /** context.newPage() for every tab bx opens itself (in --chrome, bx answers the dialogs of those alone). */
   private async openTab(context: BrowserContext): Promise<Page> {
     if (this.relay) {
       // Beside the tab bx is working on: five windows can be five accounts, and the newest lent one may be the wrong one.
@@ -1073,13 +1126,79 @@ export class Session {
     }
     const page = await context.newPage();
     this.markBxOpened(page);
+    await this.startView(page, this.view);
     return page;
   }
 
   private markBxOpened(page: Page): void {
     if (!this.chrome || this.bxOpened.has(page)) return;
     this.bxOpened.add(page);
-    page.off("dialog", this.leaveDialog);
+  }
+
+  /**
+   * Answers a page's dialog and keeps it for the next result. Without --accept
+   * or --answer the answers are the ones Playwright gives by itself: confirm and
+   * prompt cancelled, "Leave site?" accepted. On Sal's own tabs (--chrome) the
+   * dialog stays open for him, whatever the command asked for.
+   */
+  private onDialog(page: Page, dialog: Dialog): void {
+    const type = dialog.type();
+    const report: DialogReport = {
+      type: type === "confirm" || type === "prompt" || type === "beforeunload" ? type : "alert",
+      message: dialog.message().slice(0, 300),
+      did: "accepted",
+    };
+    this.dialogs.set(page, [...(this.dialogs.get(page) ?? []), report].slice(-10));
+    if (this.chrome && !this.bxOpened.has(page)) {
+      report.did = "left";
+      console.log(`[${new Date().toISOString()}] left a ${type} dialog for you on your own tab: ${report.message.slice(0, 120)}`);
+      return;
+    }
+    const wanted = this.dialogAnswers.get(page);
+    const asks = report.type === "confirm" || report.type === "prompt";
+    if (asks && wanted?.accept !== true && wanted?.answer === undefined) {
+      report.did = "cancelled";
+      dialog.dismiss().catch(() => undefined);
+      return;
+    }
+    if (report.type === "prompt") report.answer = wanted?.answer ?? dialog.defaultValue();
+    dialog.accept(report.answer).catch(() => undefined);
+  }
+
+  /**
+   * Runs a command's work on a page and hands back the dialogs it opened, with
+   * any that opened since the last command. A command that fails says so in its
+   * message: a cancelled confirm is usually why what it waited for never came.
+   */
+  private async withDialogs<T>(
+    page: Page,
+    wanted: { accept?: boolean | undefined; answer?: string | undefined },
+    work: () => Promise<T>,
+  ): Promise<{ out: T; dialogs: { dialogs?: DialogReport[] } }> {
+    for (const d of this.dialogs.get(page) ?? []) if (d.did !== "left") d.late = true;
+    if (wanted.accept === true || wanted.answer !== undefined) this.dialogAnswers.set(page, wanted);
+    try {
+      const out = await work();
+      const seen = this.takeDialogs(page);
+      return { out, dialogs: seen.length > 0 ? { dialogs: seen } : {} };
+    } catch (err) {
+      throw withNote(err, this.takeDialogs(page).map((d) => formatDialog(d)).join("; "));
+    } finally {
+      this.dialogAnswers.delete(page);
+    }
+  }
+
+  private takeDialogs(page: Page): DialogReport[] {
+    const seen = this.dialogs.get(page) ?? [];
+    this.dialogs.delete(page);
+    return seen;
+  }
+
+  /** The dialog Sal still has open on a tab of his own, for a command that got stuck behind it. */
+  openDialogNote(tab: number | undefined): string {
+    const page = this.pageById(tab);
+    const left = page ? this.dialogs.get(page)?.filter((d) => d.did === "left").at(-1) : undefined;
+    return left ? formatDialog(left) : "";
   }
 
   private markDead(why: string): void {
@@ -1135,6 +1254,7 @@ export class Session {
         if (!opener) return;
         this.openers.set(page, opener);
         if (this.bxOpened.has(opener)) this.markBxOpened(page);
+        void this.startView(page, this.views.get(opener) ?? this.view);
         if (opener === activeNow && this.active === activeNow && !page.isClosed()) this.setActive(page);
       },
       () => undefined,
@@ -1145,7 +1265,15 @@ export class Session {
   private track(page: Page): void {
     const id = this.pageId(page);
     attachObservers(page, this.buffers, id);
-    if (this.chrome && !this.bxOpened.has(page)) page.on("dialog", this.leaveDialog);
+    page.on("dialog", (dialog) => this.onDialog(page, dialog));
+    page.on("response", (res) => {
+      try {
+        const req = res.request();
+        if (req.isNavigationRequest() && req.frame() === page.mainFrame()) this.pageLoads.set(page, { status: res.status() });
+      } catch {
+        // A service worker's request has no frame.
+      }
+    });
     // A tab that was open before bx attached has no navigation to come; read its title now.
     this.refreshTitle(page);
     const net: PageNet = { open: new Set<Request>(), lastChange: Date.now() };
@@ -1290,7 +1418,18 @@ export class Session {
     settleCap = SETTLE_CAP_MS,
   ): Promise<ActionResult> {
     const page = await this.pageFor(tab);
+    const { out, dialogs } = await this.withDialogs(page, actionExtras(cmd), () => this.runOn(page, cmd, perform, settleCap));
+    return { ...out, ...dialogs };
+  }
+
+  private async runOn(
+    page: Page,
+    cmd: Cmd | null,
+    perform: (page: Page) => Promise<Performed>,
+    settleCap: number,
+  ): Promise<ActionResult> {
     const id = this.pageId(page);
+    const loadBefore = this.pageLoads.get(page);
     const urlBefore = page.url();
     const titleBefore = this.titles.get(id) ?? "";
     const mark = markConsole(this.buffers.console);
@@ -1344,6 +1483,9 @@ export class Session {
       consoleErrors: newErrorsSince(this.buffers.console, mark, id).slice(0, 5),
       settledMs,
     };
+    const load = this.pageLoads.get(page);
+    if (load !== undefined && load !== loadBefore) result.status = load.status;
+    if (performed.value !== undefined) result.value = performed.value;
     if (spec) result.delta = await this.delta(page, { urlBefore, titleBefore, before, read, created });
     if (extras.then !== undefined) result.then = await this.observeAfter(page, extras.then);
     return result;
@@ -1494,7 +1636,13 @@ export class Session {
     const url =
       HAS_SCHEME.test(cmd.url) || OPAQUE_SCHEME.test(cmd.url) ? cmd.url : `https://${cmd.url}`;
     const page = await this.pageFor(cmd.tab);
+    const { out, dialogs } = await this.withDialogs(page, {}, () => this.openOn(page, url));
+    return { ...out, ...dialogs };
+  }
+
+  private async openOn(page: Page, url: string): Promise<OpenResult> {
     const urlBefore = page.url();
+    this.pageLoads.delete(page);
     let interrupted = false;
     try {
       step("navigate");
@@ -1527,6 +1675,9 @@ export class Session {
       els,
     };
     if (normalizeUrl(finalUrl) !== normalizeUrl(url)) result.redirectedTo = finalUrl;
+    const status = this.pageLoads.get(page)?.status;
+    // 0 is Chrome's status for a file: page, which has none.
+    if (status !== undefined && status > 0) result.status = status;
     return result;
   }
 
@@ -1557,7 +1708,7 @@ export class Session {
   async els(cmd: CmdOf<"els">): Promise<ElsResult> {
     const page = await this.pageFor(cmd.tab);
     step("scan");
-    return scanEls(page, { all: cmd.all, filter: cmd.filter, diff: cmd.diff, clickables: cmd.clickables });
+    return scanEls(page, { all: cmd.all, from: cmd.from, filter: cmd.filter, diff: cmd.diff, clickables: cmd.clickables });
   }
 
   async click(cmd: CmdOf<"click">): Promise<ActionResult> {
@@ -1571,14 +1722,18 @@ export class Session {
   /**
    * K1: an element that is plainly clickable right now gets a trusted mouse
    * click at its center, skipping Playwright's two-frame stability wait
-   * (~31 ms). Anything doubtful takes locator.click's full checks.
+   * (~31 ms), and is sent again if the page never got it (input.ts). Anything
+   * doubtful takes locator.click's full checks.
    */
   private async clickOn(page: Page, locator: Locator, timeout: number): Promise<void> {
-    step("check clickable");
-    const point = await locator.evaluate(clickPoint, undefined, { timeout }).catch(() => null);
-    step("click");
-    if (point) await page.mouse.click(point.x, point.y);
-    else await locator.click({ timeout });
+    await untilSeen(page, "pointerdown", async () => {
+      step("check clickable");
+      const point = await locator.evaluate(clickPoint, undefined, { timeout }).catch(() => null);
+      step("click");
+      if (point) await page.mouse.click(point.x, point.y);
+      else await locator.click({ timeout });
+      return point?.count ?? null;
+    });
   }
 
   /** Files into a file input: set on it directly, or through the chooser its button opens (upload.ts). */
@@ -1793,7 +1948,13 @@ export class Session {
   async press(cmd: CmdOf<"press">): Promise<ActionResult> {
     return this.runAction(cmd, cmd.tab, async (page) => {
       step("press");
-      await page.keyboard.press(cmd.key);
+      // A shortcut may be Chrome's own (Control+W): the page not seeing it is no reason to repeat it.
+      const plain = !/^(Control|Alt|Meta|ControlOrMeta)\+/.test(cmd.key);
+      await untilSeen(page, "keydown", async () => {
+        const before = plain ? await page.evaluate(countOf, { type: "keydown" as const }).catch(() => null) : null;
+        await page.keyboard.press(cmd.key);
+        return before;
+      });
       return { text: `pressed ${cmd.key}` };
     }, this.settleCap(cmd.settle, MODIFIER_KEYS.has(cmd.key)));
   }
@@ -1810,6 +1971,7 @@ export class Session {
     // The wait is its own settle: the caller named what to wait for.
     return this.runAction(null, cmd.tab, async (page) => {
       step("wait");
+      let value: string | undefined;
       if (cmd.ms !== undefined) {
         await sleep(Math.min(cmd.ms, 30000));
       } else if (cmd.text !== undefined) {
@@ -1839,15 +2001,16 @@ export class Session {
         const want = cmd.url;
         await this.poll(timeout, async () => page.url().includes(want), () => `the URL never contained "${want}" (it is ${page.url()})`);
       } else if (cmd.js !== undefined) {
-        const source = `(async () => !!(await ${jsFunctionSource(cmd.js)}()))()`;
+        const source = jsPollProgram(cmd.js, BUDGET.JS_MAX_CHARS);
         let lastError = "";
         await this.poll(
           timeout,
           async () => {
             try {
-              const truthy = await page.evaluate<unknown>(source);
+              const read = await page.evaluate<{ truthy: boolean; json: string }>(source);
               lastError = "";
-              return truthy === true;
+              value = read.json;
+              return read.truthy;
             } catch (err) {
               // Mid-navigation the context is gone; anything else is worth reporting.
               const first = (errorMessage(err).split("\n")[0] ?? "").replace(/^page\.evaluate: /, "");
@@ -1855,20 +2018,24 @@ export class Session {
               return false;
             }
           },
-          () => `${cmd.js} never became truthy${lastError ? ` (last error: ${lastError})` : ""}`,
+          () => {
+            const last = lastError ? ` (last error: ${lastError})` : value === undefined ? "" : ` (last value: ${value.slice(0, 200)})`;
+            return `${cmd.js} never became truthy${last}`;
+          },
+          cmd.pollMs,
         );
       }
-      return { text: "waited" };
+      return { text: "waited", ...(value === undefined ? {} : { value }) };
     }, 0);
   }
 
-  /** Polls `check` every 100 ms; `timeout` naming the condition when it never holds. */
-  private async poll(timeout: number, check: () => Promise<boolean>, describe: () => string): Promise<void> {
+  /** Polls `check` every `everyMs`; `timeout` naming the condition when it never holds. */
+  private async poll(timeout: number, check: () => Promise<boolean>, describe: () => string, everyMs = 100): Promise<void> {
     const deadline = Date.now() + timeout;
     for (;;) {
       if (await check()) return;
       if (Date.now() >= deadline) throw waitTimeout(describe(), timeout);
-      await sleep(100);
+      await sleep(Math.min(everyMs, Math.max(1, deadline - Date.now())));
     }
   }
 
@@ -1978,8 +2145,11 @@ export class Session {
   /**
    * One CDP Page.captureScreenshot (S4): the clip picks the area (viewport,
    * full page or the target's box) and its scale applies the output width
-   * rule, so nothing is decoded or re-encoded in the page. `stable` repeats
-   * the capture until two in a row are byte-equal.
+   * rule, so nothing is decoded or re-encoded in the page. A scaled display
+   * (or `bx viewport --dpr`) gives more than one pixel per CSS pixel, which
+   * nothing reports up front: a picture that comes back too wide is taken again
+   * at the scale it calls for, and later ones start there. `stable` repeats the
+   * capture until two in a row are byte-equal.
    */
   private async capture(page: Page, opts: Omit<CmdOf<"snap">, "cmd" | "tab">): Promise<SnapResult> {
     step("measure");
@@ -2011,17 +2181,26 @@ export class Session {
     } else {
       clip = { x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight };
     }
-    const scale = Math.min(1, BUDGET.SNAP_MAX_WIDTH / clip.width);
     const format: "jpeg" | "png" = opts.jpeg === true ? "jpeg" : "png";
-    const params = {
+    const paramsAt = (pixels: number) => ({
       format,
       ...(format === "jpeg" ? { quality: opts.quality ?? 80 } : {}),
-      clip: { ...clip, scale },
+      clip: { ...clip, scale: Math.min(1, BUDGET.SNAP_MAX_WIDTH / (clip.width * pixels)) },
       captureBeyondViewport: beyond,
-    };
+    });
 
     step("screenshot");
+    const guess = this.snapPixels.get(page) ?? 1;
+    let params = paramsAt(guess);
     let data = (await cdp.send("Page.captureScreenshot", params)).data;
+    const pixels = imageSize(Buffer.from(data, "base64")).width / (clip.width * params.clip.scale);
+    const tooWide = clip.width * params.clip.scale * pixels > BUDGET.SNAP_MAX_WIDTH + 1;
+    // Too small only happens after the window moved to another display.
+    if (tooWide || pixels < guess * 0.9) {
+      this.snapPixels.set(page, pixels);
+      params = paramsAt(pixels);
+      data = (await cdp.send("Page.captureScreenshot", params)).data;
+    }
     if (opts.stable === true) {
       step("wait for a stable frame");
       const until = Date.now() + 3000;
@@ -2036,10 +2215,27 @@ export class Session {
     const bytes = Buffer.from(data, "base64");
     const size = imageSize(bytes);
     const ext = format === "jpeg" ? "jpg" : "png";
-    const file = opts.path ?? path.join(this.snapsDir, `${stamp(new Date())}.${ext}`);
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, bytes);
+    const file = opts.path ?? (await this.saveSnap(bytes, ext));
+    if (opts.path !== undefined) {
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, bytes);
+    }
     return { path: file, width: size.width, height: size.height, bytes: bytes.length, format };
+  }
+
+  /** Writes `<date>-<time>.png`, or `-2`, `-3`… when another snap (any daemon's) has that second. */
+  private async saveSnap(bytes: Buffer, ext: string): Promise<string> {
+    await mkdir(this.snapsDir, { recursive: true });
+    const base = path.join(this.snapsDir, stamp(new Date()));
+    for (let n = 1; ; n++) {
+      const file = `${base}${n === 1 ? "" : `-${n}`}.${ext}`;
+      try {
+        await writeFile(file, bytes, { flag: "wx" });
+        return file;
+      } catch (err) {
+        if (!(err instanceof Error && "code" in err && err.code === "EEXIST")) throw err;
+      }
+    }
   }
 
   /** One CDP session per page for snapshots, opened on first use. */
@@ -2059,22 +2255,29 @@ export class Session {
     return this.readText(page, cmd);
   }
 
-  /**
-   * C6: `target` (or the legacy selector) picks the element; without one, the
-   * page's main content (`main`, else `[role=main]`), else body. `md` keeps
-   * headings, list items and links as compact markdown.
-   */
+  /** `readWhole`, one budgeted part of it: from character `from`. */
   private async readText(
     page: Page,
-    opts: { selector?: string; target?: Target; md?: boolean; timeoutMs?: number },
+    opts: { selector?: string; target?: Target; md?: boolean; from?: number; timeoutMs?: number },
   ): Promise<TextResult> {
+    return textPart(await this.readWhole(page, opts), opts.from);
+  }
+
+  /**
+   * C6: `target` (or the legacy selector) picks the element; without one, any
+   * open dialog and then the page's main content (`main`, else `[role=main]`),
+   * else body. `md` keeps headings, list items and links as compact markdown.
+   */
+  private async readWhole(
+    page: Page,
+    opts: { selector?: string; target?: Target; md?: boolean; timeoutMs?: number },
+  ): Promise<string> {
     const timeout = opts.timeoutMs ?? BUDGET.DEFAULT_TIMEOUT_MS;
     const target: Target | undefined = opts.target ?? (opts.selector ? { selector: opts.selector } : undefined);
-    const read = async (locator: Locator): Promise<TextResult> => {
-      if (opts.md === true) return locator.evaluate(toMarkdown, BUDGET.TEXT_MAX_CHARS, { timeout });
-      const raw = (await locator.innerText({ timeout })).replace(/\n{3,}/g, "\n\n");
-      const truncated = raw.length > BUDGET.TEXT_MAX_CHARS;
-      return { text: truncated ? raw.slice(0, BUDGET.TEXT_MAX_CHARS) : raw, truncated };
+    const tidy = (raw: string): string => raw.slice(0, TEXT_READ_MAX).replace(/\n{3,}/g, "\n\n");
+    const read = async (locator: Locator): Promise<string> => {
+      if (opts.md === true) return locator.evaluate(toMarkdown, TEXT_READ_MAX, { timeout });
+      return tidy(await locator.innerText({ timeout }));
     };
     if (target) {
       const { locator, stable } = await this.resolveTarget(page, target, timeout);
@@ -2100,28 +2303,51 @@ export class Session {
       }
     }
     step("read text");
-    if (main) {
-      const text = await read(main);
-      // An empty <main> (content rendered elsewhere) is no reason to return nothing.
-      if (text.text.trim().length > 0) return text;
+    let text = main ? await read(main) : "";
+    // An empty <main> (content rendered elsewhere) is no reason to return nothing.
+    if (text.trim() === "") text = await read(page.locator("body"));
+
+    // Dialogs are usually rendered outside <main>, where reading it misses them.
+    const open: string[] = [];
+    for (const dialog of await page.locator(DIALOGS).elementHandles().catch(() => [])) {
+      try {
+        if (!(await dialog.evaluate(dialogShown, DIALOGS))) continue;
+        const own = opts.md === true ? await dialog.evaluate(toMarkdown, TEXT_READ_MAX) : tidy(await dialog.innerText());
+        if (own.trim() !== "") open.push(own.trim());
+      } catch {
+        // It closed while being read.
+      } finally {
+        await dialog.dispose().catch(() => undefined);
+      }
     }
-    return read(page.locator("body"));
+    if (open.length === 0) return text;
+    // One inside the main content moves to the front rather than showing twice.
+    for (const own of open) text = text.replace(own, () => "");
+    return `${open.map((own) => `[open dialog]\n${own}`).join("\n\n")}\n\n[page behind it]\n${text.trim()}`;
   }
 
-  // A pinned caller sees only its tab unless it asks for allTabs; unpinned
-  // (human) commands see every tab, as before.
-  consoleEntries(cmd: CmdOf<"console">): ConsoleEntry[] {
-    const tab = cmd.allTabs ? undefined : cmd.tab;
-    return queryConsole(this.buffers.console, { all: cmd.all, filter: cmd.filter, tab });
+  /** The tab an unpinned `page` query is about: the one on screen, unless it wants every tab. */
+  private pageScope(cmd: { page?: boolean | undefined; allTabs?: boolean | undefined }): number | undefined {
+    return cmd.page === true && cmd.allTabs !== true ? this.activeTabId : undefined;
   }
 
-  netEntries(cmd: CmdOf<"net">): NetEntry[] {
+  // A pinned caller sees only its tab unless it asks for allTabs. An unpinned one
+  // sees the active tab's page with `page` (the CLI's default), else everything.
+  consoleEntries(cmd: CmdOf<"console">): ConsoleEntry[] | EntriesResult<ConsoleEntry> {
     const tab = cmd.allTabs ? undefined : cmd.tab;
-    return queryNet(this.buffers.net, { failed: cmd.failed, filter: cmd.filter, all: cmd.all, tab });
+    const found = queryConsole(this.buffers, { all: cmd.all, filter: cmd.filter, tab: tab ?? this.pageScope(cmd), page: cmd.page });
+    return cmd.counted ? found : found.entries;
+  }
+
+  netEntries(cmd: CmdOf<"net">): NetEntry[] | EntriesResult<NetEntry> {
+    const tab = cmd.allTabs ? undefined : cmd.tab;
+    const scope = { tab: tab ?? this.pageScope(cmd), page: cmd.page };
+    const found = queryNet(this.buffers, { failed: cmd.failed, filter: cmd.filter, all: cmd.all, ...scope });
+    return cmd.counted ? found : found.entries;
   }
 
   netBody(cmd: CmdOf<"netBody">): Promise<NetBodyResult> {
-    return netBody(this.buffers, cmd.id);
+    return netBody(this.buffers, cmd.id, cmd.from);
   }
 
   async js(cmd: CmdOf<"js">): Promise<JsResult> {
@@ -2136,18 +2362,19 @@ export class Session {
     }
     // Statements are fine too: the last expression statement is the result.
     const source = jsProgram(cmd.expression, BUDGET.JS_MAX_CHARS);
-    let out: unknown;
-    try {
-      step("evaluate");
-      out = await page.evaluate<unknown>(source);
-    } catch (err) {
-      // A redirect replaced the document under us; run once on the new one.
-      if (!CONTEXT_GONE.test(errorMessage(err))) throw err;
-      step("wait for load");
-      await page.waitForLoadState("load", { timeout: 5000 }).catch(() => undefined);
-      step("evaluate on the new document");
-      out = await page.evaluate<unknown>(source);
-    }
+    const { out, dialogs } = await this.withDialogs(page, {}, async (): Promise<unknown> => {
+      try {
+        step("evaluate");
+        return await page.evaluate<unknown>(source);
+      } catch (err) {
+        // A redirect replaced the document under us; run once on the new one.
+        if (!CONTEXT_GONE.test(errorMessage(err))) throw err;
+        step("wait for load");
+        await page.waitForLoadState("load", { timeout: 5000 }).catch(() => undefined);
+        step("evaluate on the new document");
+        return await page.evaluate<unknown>(source);
+      }
+    });
     if (
       typeof out !== "object" ||
       out === null ||
@@ -2162,7 +2389,7 @@ export class Session {
     // Flows replay every js step (synthesize.ts): it may have set state later steps need.
     const shown = cmd.expression.replace(/\s+/g, " ").trim();
     this.appendAction(cmd, `ran js ${shown.length > 80 ? `${shown.slice(0, 79)}…` : shown}`, undefined, this.pageId(page));
-    return { value: out.json, truncated: out.truncated };
+    return { value: out.json, truncated: out.truncated, ...dialogs };
   }
 
   /**
@@ -2172,6 +2399,11 @@ export class Session {
    */
   async drive(cmd: CmdOf<"drive">): Promise<DriveResult> {
     const page = await this.pageFor(cmd.tab);
+    const { out, dialogs } = await this.withDialogs(page, {}, () => this.driveOn(page, cmd));
+    return { ...out, ...dialogs };
+  }
+
+  private async driveOn(page: Page, cmd: CmdOf<"drive">): Promise<DriveResult> {
     try {
       step("drive install");
       await page.evaluate(`(async () => { ${cmd.install} })()`);
@@ -2251,8 +2483,13 @@ export class Session {
       // Canvases track hover state from mousemove, so every action starts by
       // putting the pointer where the caller asked for it.
       await page.mouse.move(x, y);
-      if (cmd.action === "click") await page.mouse.click(x, y, { button });
-      else if (cmd.action === "dblclick") await page.mouse.dblclick(x, y, { button });
+      if (cmd.action === "click") {
+        await untilSeen(page, "pointerdown", async () => {
+          const before = await page.evaluate(countOf, { type: "pointerdown" as const, at: { x, y } }).catch(() => null);
+          await page.mouse.click(x, y, { button });
+          return before;
+        });
+      } else if (cmd.action === "dblclick") await page.mouse.dblclick(x, y, { button });
       else if (cmd.action === "down") await page.mouse.down({ button });
       else if (cmd.action === "up") await page.mouse.up({ button });
       const where = origin.stable === undefined ? "" : ` in "${origin.stable}"`;
@@ -2404,6 +2641,55 @@ export class Session {
     }, this.settleCap(cmd.settle));
   }
 
+  /** A new tab's size, when it isn't Chrome's own. Best effort: the tab may close first. */
+  private async startView(page: Page, view: ViewportResult): Promise<void> {
+    if (this.chrome || view === DEFAULT_VIEW || this.internal.has(page)) return;
+    await this.applyView(page, view).catch(() => undefined);
+  }
+
+  /**
+   * Playwright sets the size, so its own idea of the page (and a recording's)
+   * agrees; the pixel ratio and touch it only takes at launch, so they go over
+   * CDP, after it, since the last override wins.
+   */
+  private async applyView(page: Page, view: ViewportResult): Promise<void> {
+    await page.setViewportSize({ width: view.width, height: view.height });
+    const cdp = await this.cdpFor(page);
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: view.width,
+      height: view.height,
+      deviceScaleFactor: view.dpr,
+      mobile: view.touch,
+    });
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: view.touch, ...(view.touch ? { maxTouchPoints: 5 } : {}) });
+    this.views.set(page, view);
+    this.snapPixels.delete(page);
+  }
+
+  async viewport(cmd: CmdOf<"viewport">): Promise<ViewportResult> {
+    const { width, height } = cmd;
+    if (this.chrome && width !== undefined) {
+      throw { code: "bad_request", message: "bx --chrome shows pages at your window's own size; use a bx profile for a phone or tablet size" };
+    }
+    const page = await this.pageFor(cmd.tab);
+    if (width !== undefined) {
+      if (height === undefined) throw { code: "bad_request", message: "viewport needs a height too" };
+      step("resize");
+      const view: ViewportResult = { width, height, dpr: cmd.dpr ?? 1, touch: cmd.touch === true };
+      await this.applyView(page, view);
+      if (cmd.tab === undefined) this.view = view;
+      const extras = `${view.dpr === 1 ? "" : ` at ${view.dpr}x`}${view.touch ? ", touch" : ""}`;
+      this.appendAction(cmd, `set the viewport to ${width}x${height}${extras}`, undefined, this.pageId(page));
+    }
+    step("measure");
+    return page.evaluate(() => ({
+      width: innerWidth,
+      height: innerHeight,
+      dpr: devicePixelRatio,
+      touch: navigator.maxTouchPoints > 0 && matchMedia("(pointer: coarse)").matches,
+    }));
+  }
+
   async tabs(): Promise<TabsResult> {
     const context = await this.ensureContext();
     return { pages: this.userPages(context).map((p) => this.pageInfo(p)) };
@@ -2446,7 +2732,8 @@ export class Session {
     // `created` is how a pinning caller learns its tab id without racing
     // whichever tab happens to be active by the time it reads the list.
     const tabs = await this.tabs();
-    return { ...tabs, created: this.pageInfo(page) };
+    const status = this.pageLoads.get(page)?.status;
+    return { ...tabs, created: this.pageInfo(page), ...(status !== undefined && status > 0 ? { status } : {}) };
   }
 
   async tabSelect(cmd: CmdOf<"tabSelect">): Promise<TabsResult> {
@@ -2497,6 +2784,8 @@ export class Session {
     const pages = this.context
       ? this.userPages().map((p) => this.pageInfo(p))
       : [];
+    const active = this.context ? this.activePage() : undefined;
+    const view = active ? this.views.get(active) : undefined;
     return {
       profile: this.profile,
       headless: this.headless,
@@ -2511,6 +2800,7 @@ export class Session {
       recording: recordingSlug(),
       uptimeMs: Date.now() - this.startedAt,
       relaunches: this.relaunches,
+      ...(view === undefined ? {} : { viewport: view }),
     };
   }
 

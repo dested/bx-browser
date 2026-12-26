@@ -314,6 +314,11 @@ export function jsSyntaxError(text: string): string | null {
   return failure(text);
 }
 
+/** Page-side program for one `wait --js` poll: whether the value is truthy, and the value. */
+export function jsPollProgram(text: string, maxChars: number): string {
+  return `(async () => { const __bxValue = await ${jsFunctionSource(text)}(); return { truthy: !!__bxValue, json: (${SERIALIZER_SOURCE})(__bxValue, ${maxChars}).json }; })()`;
+}
+
 /** Page-side program for `js`: run the caller's text, serialize what it produced. */
 export function jsProgram(text: string, maxChars: number): string {
   return `(async () => { const __bxValue = await ${jsFunctionSource(text)}(); return (${SERIALIZER_SOURCE})(__bxValue, ${maxChars}); })()`;

@@ -203,7 +203,7 @@ function withDeadline<T>(work: Promise<T>, ms: number, tracker: { label: string 
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      reject({ code: "deadline", message: `deadline ${ms} ms exceeded during ${tracker.label}` });
+      reject({ code: "deadline", message: `deadline ${ms} ms exceeded during ${tracker.label} (--deadline <ms> allows more)` });
     }, ms);
   });
   work.catch(() => undefined);
@@ -296,6 +296,8 @@ async function dispatch(cmd: Cmd): Promise<unknown> {
       return session.key(cmd);
     case "wheel":
       return session.wheel(cmd);
+    case "viewport":
+      return session.viewport(cmd);
     case "tabs":
       return session.tabs();
     case "tabNew":
@@ -360,8 +362,12 @@ async function runCmd(
     failure = toBxError(err);
     const tab = pinned ?? session.activeTabId;
     ranOn = tab;
-    if (failure.code === "deadline" && (await session.isStuck(tab))) {
-      failure = { ...failure, message: `${failure.message}: this tab isn't answering (an alert left open, or a hung page); bx works on the others` };
+    if (failure.code === "deadline") {
+      const open = session.openDialogNote(tab);
+      if (open !== "") failure = { ...failure, message: `${failure.message}\n${open}` };
+      else if (await session.isStuck(tab)) {
+        failure = { ...failure, message: `${failure.message}: this tab isn't answering (an alert left open, or a hung page); bx works on the others` };
+      }
     }
     log(`${cmd.cmd} failed: ${failure.code} ${failure.message} (${Date.now() - startedAt}ms${tab === undefined ? "" : ` tab=${tab}`})`);
     return fail(failure);
