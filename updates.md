@@ -1,5 +1,7 @@
 # Updates
 
+## 2026-12-26 — b.until keeps its limit on a promise that never settles, and takes orElse and label (from Game Creators Club moving 175 flows to it)
+
 ## 2026-12-26 — bx open waits (--until, --js, --idle, --then), bx check (what looks broken, as text), bx run for many flows (--parallel, --strict, --json), phone screenshots a third of the size; bx agent and els --diff removed. plans/2026-12-26-neon-ideas.md
 
 ## 2026-12-26 — bx: Neon's audit of #1335 holds; fixed what it found (expect not-visible false pass, clicks unchecked in frames, js with a regex, console --all hiding errors, --accept on js/open) and flows that drew one frame a second; 682 old profiles deleted. plans/2026-12-26-neon-ideas.md
