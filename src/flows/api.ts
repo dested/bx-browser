@@ -3,7 +3,7 @@
 
 import { writeFile } from "node:fs/promises";
 import { cmd, parseTarget } from "../client.ts";
-import { localFile } from "../argv/paths.ts";
+import { callerFile, localFile } from "../argv/paths.ts";
 import { parseUploadTarget } from "../argv/target.ts";
 import type {
   ActionResult,
@@ -202,8 +202,8 @@ export class FlowContext {
     return res.data.filter((e) => errorOf(e) && (e.tab === undefined || e.tab === tab));
   }
 
-  async open(url: string): Promise<void> {
-    await this.step(`open ${url}`, { cmd: "open", url });
+  async open(url: string, opts?: AnswerOptions): Promise<void> {
+    await this.step(`open ${url}`, { cmd: "open", url, accept: opts?.accept, answer: opts?.answer });
   }
 
   async click(target: string, opts?: AnswerOptions): Promise<void> {
@@ -316,7 +316,9 @@ export class FlowContext {
   }
 
   async snap(path?: string): Promise<string> {
-    const r = await this.step<SnapResult>(path ? `snap ${path}` : "snap", { cmd: "snap", path });
+    // Resolved here: the daemon's cwd is not the flow's.
+    const file = path === undefined ? undefined : callerFile(path, process.cwd(), process.env["BX_WSL"] || undefined);
+    const r = await this.step<SnapResult>(path ? `snap ${path}` : "snap", { cmd: "snap", path: file });
     return r.path;
   }
 
@@ -354,9 +356,9 @@ export class FlowContext {
     if (!value) throw new FlowAssertionError(`expectJs ${label} was ${r.value}`);
   }
 
-  async js(expression: string): Promise<string> {
+  async js(expression: string, opts?: AnswerOptions): Promise<string> {
     const label = expression.length > 40 ? `${expression.slice(0, 40)}…` : expression;
-    const r = await this.step<JsResult>(`js ${label}`, { cmd: "js", expression });
+    const r = await this.step<JsResult>(`js ${label}`, { cmd: "js", expression, accept: opts?.accept, answer: opts?.answer });
     return r.value;
   }
 

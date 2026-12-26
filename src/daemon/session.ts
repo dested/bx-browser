@@ -41,8 +41,9 @@ import {
   type ViewportResult,
 } from "../protocol.ts";
 import { formatDialog } from "../argv/format.ts";
+import { parseTarget } from "../argv/target.ts";
 import { ACTION_LOG_CAP, ActionLog } from "./actionLog.ts";
-import { countOf, untilSeen, type EventCount } from "./input.ts";
+import { untilSeen } from "./input.ts";
 import { nearMatches, refCount, resolveTarget as resolveIn, scanEls } from "./resolve.ts";
 import { type GpuChoice, GpuError, resolveGpu } from "./gpu.ts";
 import { seedOsPasswordCheck } from "./osPassword.ts";
@@ -519,10 +520,9 @@ const TEXT_READ_MAX = 2_000_000;
  * In-page (K1): the viewport point to click `el` at, or null when a plain
  * mouse click there might miss: not visible, disabled, it or an ancestor is
  * animating, its center is off screen or under another element, or it sits
- * in a frame (frame coordinates are not page coordinates). With it, how many
- * clicks the page has been sent so far, for untilSeen.
+ * in a frame (frame coordinates are not page coordinates).
  */
-function clickPoint(el: Element): { x: number; y: number; count: EventCount | null } | null {
+function clickPoint(el: Element): { x: number; y: number } | null {
   if (window !== window.top) return null;
   // Zoomed out to fit (a page too wide for a phone): these are not the mouse's coordinates.
   if (window.visualViewport && window.visualViewport.scale !== 1) return null;
@@ -552,9 +552,7 @@ function clickPoint(el: Element): { x: number; y: number; count: EventCount | nu
   }
   // The hit must be el or inside it, crossing shadow boundaries upward.
   for (let n: Element | null = hit; n; n = up(n)) {
-    if (n !== el) continue;
-    const framed = hit !== null && /^(iframe|frame|object|embed)$/.test(hit.localName);
-    return { x, y, count: framed ? null : { doc: performance.timeOrigin, n: performance.eventCounts.get("pointerdown") ?? 0 } };
+    if (n === el) return { x, y };
   }
   return null;
 }
@@ -577,8 +575,16 @@ function waitTimeout(what: string, timeout: number): { code: "timeout"; message:
 
 /** A resolution miss: the target isn't on the page (or its ref went stale). */
 function isMiss(err: unknown): boolean {
-  if (typeof err !== "object" || err === null || !("code" in err)) return false;
-  return err.code === "target_not_found" || err.code === "stale_ref";
+  const code = codeOf(err);
+  return code === "target_not_found" || code === "stale_ref";
+}
+
+function codeOf(err: unknown): unknown {
+  return typeof err === "object" && err !== null && "code" in err ? err.code : undefined;
+}
+
+function isTimeout(err: unknown): boolean {
+  return codeOf(err) === "timeout";
 }
 
 /** Pixel size of a PNG or JPEG, read from its header. */
@@ -1130,6 +1136,38 @@ export class Session {
     return page;
   }
 
+  /**
+   * A tab in a window of its own, behind nothing. Behind another tab Chrome
+   * draws one frame a second from the first click on: a game runs at a quarter
+   * of its speed and every mouse move waits a second for its frame. Headless
+   * only, where no window shows.
+   */
+  private async openWindow(context: BrowserContext, from: Page | undefined): Promise<Page | null> {
+    if (!from) return null;
+    const cdp = await context.newCDPSession(from);
+    try {
+      const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank", background: true, newWindow: true });
+      // Several flows may be opening theirs at once: this one is the page with that id.
+      const deadline = Date.now() + PAGE_OPEN_MS;
+      const others = new Set<Page>();
+      while (Date.now() < deadline) {
+        for (const page of context.pages()) {
+          if (others.has(page)) continue;
+          if ((await this.targetIdOf(page)) === targetId) {
+            await this.startView(page, this.view);
+            return page;
+          }
+          others.add(page);
+        }
+        await sleep(5);
+      }
+      await cdp.send("Target.closeTarget", { targetId }).catch(() => undefined);
+      return null;
+    } finally {
+      await cdp.detach().catch(() => undefined);
+    }
+  }
+
   private markBxOpened(page: Page): void {
     if (!this.chrome || this.bxOpened.has(page)) return;
     this.bxOpened.add(page);
@@ -1175,14 +1213,19 @@ export class Session {
     wanted: { accept?: boolean | undefined; answer?: string | undefined },
     work: () => Promise<T>,
   ): Promise<{ out: T; dialogs: { dialogs?: DialogReport[] } }> {
+    // Left open on Sal's own tab: once a command gets through, he has answered it.
+    const waiting = (this.dialogs.get(page) ?? []).filter((d) => d.did === "left");
     for (const d of this.dialogs.get(page) ?? []) if (d.did !== "left") d.late = true;
     if (wanted.accept === true || wanted.answer !== undefined) this.dialogAnswers.set(page, wanted);
     try {
       const out = await work();
-      const seen = this.takeDialogs(page);
+      const seen = this.takeDialogs(page).filter((d) => !waiting.includes(d));
       return { out, dialogs: seen.length > 0 ? { dialogs: seen } : {} };
     } catch (err) {
-      throw withNote(err, this.takeDialogs(page).map((d) => formatDialog(d)).join("; "));
+      const seen = this.takeDialogs(page);
+      const left = seen.filter((d) => d.did === "left");
+      if (left.length > 0) this.dialogs.set(page, left);
+      throw withNote(err, seen.map((d) => formatDialog(d)).join("; "));
     } finally {
       this.dialogAnswers.delete(page);
     }
@@ -1636,7 +1679,7 @@ export class Session {
     const url =
       HAS_SCHEME.test(cmd.url) || OPAQUE_SCHEME.test(cmd.url) ? cmd.url : `https://${cmd.url}`;
     const page = await this.pageFor(cmd.tab);
-    const { out, dialogs } = await this.withDialogs(page, {}, () => this.openOn(page, url));
+    const { out, dialogs } = await this.withDialogs(page, cmd, () => this.openOn(page, url));
     return { ...out, ...dialogs };
   }
 
@@ -1722,8 +1765,8 @@ export class Session {
   /**
    * K1: an element that is plainly clickable right now gets a trusted mouse
    * click at its center, skipping Playwright's two-frame stability wait
-   * (~31 ms), and is sent again if the page never got it (input.ts). Anything
-   * doubtful takes locator.click's full checks.
+   * (~31 ms). Anything doubtful takes locator.click's full checks. Either way
+   * it is sent again if the page never got it (input.ts).
    */
   private async clickOn(page: Page, locator: Locator, timeout: number): Promise<void> {
     await untilSeen(page, "pointerdown", async () => {
@@ -1732,7 +1775,6 @@ export class Session {
       step("click");
       if (point) await page.mouse.click(point.x, point.y);
       else await locator.click({ timeout });
-      return point?.count ?? null;
     });
   }
 
@@ -1949,12 +1991,8 @@ export class Session {
     return this.runAction(cmd, cmd.tab, async (page) => {
       step("press");
       // A shortcut may be Chrome's own (Control+W): the page not seeing it is no reason to repeat it.
-      const plain = !/^(Control|Alt|Meta|ControlOrMeta)\+/.test(cmd.key);
-      await untilSeen(page, "keydown", async () => {
-        const before = plain ? await page.evaluate(countOf, { type: "keydown" as const }).catch(() => null) : null;
-        await page.keyboard.press(cmd.key);
-        return before;
-      });
+      if (/^(Control|Alt|Meta|ControlOrMeta)\+/.test(cmd.key)) await page.keyboard.press(cmd.key);
+      else await untilSeen(page, "keydown", () => page.keyboard.press(cmd.key));
       return { text: `pressed ${cmd.key}` };
     }, this.settleCap(cmd.settle, MODIFIER_KEYS.has(cmd.key)));
   }
@@ -2119,22 +2157,46 @@ export class Session {
       }
     }
 
-    const locator = isSelectorish(cmd.value)
-      ? page.locator(cmd.value).filter({ visible: true }).first()
-      : page.getByText(cmd.value).filter({ visible: true }).first();
     const wantVisible = cmd.kind === "visible";
+    const seen = this.visibleCheck(page, cmd.value);
     try {
-      await locator.waitFor({ state: wantVisible ? "visible" : "hidden", timeout });
+      await this.poll(timeout, async () => (await seen()) === wantVisible, () => "");
       return {
         pass: true,
         detail: `"${cmd.value}" is ${wantVisible ? "visible" : "not visible"}`,
       };
-    } catch {
+    } catch (err) {
+      if (!isTimeout(err)) throw err;
       return {
         pass: false,
         detail: `"${cmd.value}" was ${wantVisible ? "not visible" : "still visible"} within ${timeout}ms`,
       };
     }
+  }
+
+  /**
+   * Whether anything `value` names shows right now: a selector's elements, any
+   * text on the page, or whatever a click on the same target would find (a
+   * testid, a label, an aria-label, a ref). Null while the page is between
+   * documents and can't say.
+   */
+  private visibleCheck(page: Page, value: string): () => Promise<boolean | null> {
+    const target = isSelectorish(value) ? { selector: value } : parseTarget(value);
+    const words = "text" in target ? target.text : "orText" in target ? target.orText : undefined;
+    const plain = "selector" in target ? page.locator(target.selector) : words === undefined ? null : page.getByText(words);
+    const shown = plain?.filter({ visible: true }).first();
+    return async () => {
+      try {
+        if (shown && (await shown.isVisible())) return true;
+        if ("selector" in target) return false;
+        return await (await this.resolveTarget(page, target, 0)).locator.isVisible();
+      } catch (err) {
+        if (isMiss(err)) return false;
+        if (codeOf(err) === "ambiguous") return true; // several of them, all showing
+        if (CONTEXT_GONE.test(errorMessage(err))) return null;
+        throw err;
+      }
+    };
   }
 
   async snap(cmd: CmdOf<"snap">): Promise<SnapResult> {
@@ -2362,7 +2424,7 @@ export class Session {
     }
     // Statements are fine too: the last expression statement is the result.
     const source = jsProgram(cmd.expression, BUDGET.JS_MAX_CHARS);
-    const { out, dialogs } = await this.withDialogs(page, {}, async (): Promise<unknown> => {
+    const { out, dialogs } = await this.withDialogs(page, cmd, async (): Promise<unknown> => {
       try {
         step("evaluate");
         return await page.evaluate<unknown>(source);
@@ -2484,11 +2546,7 @@ export class Session {
       // putting the pointer where the caller asked for it.
       await page.mouse.move(x, y);
       if (cmd.action === "click") {
-        await untilSeen(page, "pointerdown", async () => {
-          const before = await page.evaluate(countOf, { type: "pointerdown" as const, at: { x, y } }).catch(() => null);
-          await page.mouse.click(x, y, { button });
-          return before;
-        });
+        await untilSeen(page, "pointerdown", () => page.mouse.click(x, y, { button }));
       } else if (cmd.action === "dblclick") await page.mouse.dblclick(x, y, { button });
       else if (cmd.action === "down") await page.mouse.down({ button });
       else if (cmd.action === "up") await page.mouse.up({ button });
@@ -2702,6 +2760,13 @@ export class Session {
    */
   private async newPage(context: BrowserContext, background: boolean): Promise<Page> {
     const stay = this.activePage();
+    if (background && this.headless && !this.chrome) {
+      const apart = await this.openWindow(context, stay ?? context.pages()[0]).catch(() => null);
+      if (apart) {
+        this.setActive(stay ?? apart);
+        return apart;
+      }
+    }
     // newPage() pages have no opener, so onNewPage never activates them.
     const page = await this.openTab(context);
     if (!background) {

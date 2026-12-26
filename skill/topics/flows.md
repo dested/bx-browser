@@ -13,7 +13,7 @@ each step and exits 1 at the first failure. Commit flows to the project.
 
 Steps take the same targets as the CLI, as text, @refs or selectors:
 
-  b.open(url)                    b.click(t, { accept, answer })
+  b.open(url, { accept, answer })  b.click(t, { accept, answer })
   b.fill(t, value)               b.press(key, { accept, answer })
   b.select(t, value)             b.upload(t, files)
   b.expectText(s) / expectUrl(s) / expectVisible(t) / expectNotVisible(t)
@@ -32,5 +32,7 @@ every 100 ms and gives up after 5 s unless you say otherwise.
 
   const score = await b.until("window.game.over && window.game.score");
 
-A flow has its own tab and closes it. --record films the run (bx help record).
+A flow has its own tab and closes it. Headless, the tab draws at full speed
+whatever else is open; in a visible browser it sits behind the open tab, where
+Chrome draws once a second. --record films the run (bx help record).
 `bx agent "<task>" --save <name>` writes a flow from what the agent did.

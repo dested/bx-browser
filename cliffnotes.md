@@ -207,8 +207,12 @@ Dockerfile, drydock.yaml, .github/  DRYDOCK-MANAGED (portal regenerates — don'
 - Git Bash mangles `/`-leading args (MSYS path conversion); cli.ts repairs
   exact-EXEPATH prefixes in main(). Belt-and-braces: MSYS_NO_PATHCONV=1.
 - For minutes at a time Chrome can acknowledge a click or key the page is never sent (verify.md has the history).
-  daemon/input.ts notices, sends it again and fails with "Chrome took the click 3 times". It can't tell for a point
-  inside an iframe, nor for drags. A burst of click-flavoured smoke failures that says none of that is a real one.
+  daemon/input.ts counts pointerdown/keydown in every frame before and after, sends it again and fails with "Chrome
+  took the click 3 times". Drags aren't covered. A burst of click-flavoured smoke failures that says none of that is a
+  real one.
+- A tab behind another one draws at full speed until its first click, then one frame a second (rAF, and with it every
+  mouse move). So a background tab in a headless browser gets a window of its own (session.ts openWindow). A headed one
+  doesn't: a window would pop up on the desktop.
 - `click` is Playwright `locator.click()` — a **trusted** CDP click
   (`isTrusted=true`), NOT a synthetic `dispatchEvent`/`el.click()` (the only
   synthetic dispatch is the pointer-drag helper at session.ts ~786, which `click`

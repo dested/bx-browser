@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import type { BrowserContext, Page } from "playwright-core";
 
 import { BX_DIR_NAME, PROFILES_DIR } from "../src/constants.ts";
-import { countOf, untilSeen } from "../src/daemon/input.ts";
+import { untilSeen } from "../src/daemon/input.ts";
 import { seedOsPasswordCheck } from "../src/daemon/osPassword.ts";
 import { ResolveError, resolveTarget, scanEls } from "../src/daemon/resolve.ts";
 import type { El, Target } from "../src/protocol.ts";
@@ -95,43 +95,61 @@ const SCENARIOS: Record<string, Scenario> = {
   },
 
   "input: a click Chrome swallows is sent again, once it can land, and never twice": async (newPage) => {
-    const page = await newPage(`<button onclick="window.n=(window.n||0)+1">Go</button>
-      <script>addEventListener("pointerdown", (e) => e.stopImmediatePropagation(), true)</script>`);
+    const COUNT = `onclick="top.n=(top.n||0)+1"`;
+    const at = (left: number): string => `style="position:absolute;left:${left}px;top:0;width:200px;height:80px"`;
+    const page = await newPage(`<button ${COUNT}>Go</button>
+      <iframe id="own" srcdoc="<button ${COUNT.replaceAll('"', "'")}>In</button>" ${at(200)}></iframe>
+      <iframe id="other" src="data:text/html,<button onclick=this.textContent+='!'>Far</button>" ${at(400)}></iframe>
+      <div id="closed" ${at(600)}></div>
+      <button ${COUNT} style="position:absolute;top:3000px">Below</button>
+      <script>
+        addEventListener("pointerdown", (e) => e.stopImmediatePropagation(), true);
+        document.querySelector("#closed").attachShadow({ mode: "closed" }).innerHTML = "<iframe srcdoc='<p>x</p>'></iframe>";
+      </script>`);
     const cdp = await page.context().newCDPSession(page);
     const drop = (ignore: boolean): Promise<unknown> => cdp.send("Input.setIgnoreInputEvents", { ignore });
-    const box = await page.locator("button").boundingBox();
-    assert.ok(box);
-    const at = { x: box.x + 5, y: box.y + 5 };
     let sent = 0;
-    const click = (): Promise<void> =>
-      untilSeen(page, "pointerdown", async () => {
-        const before = await page.evaluate(countOf, { type: "pointerdown" as const, at });
-        sent++;
-        await page.mouse.click(at.x, at.y);
-        return before;
+    /** Sends a click through untilSeen; how often it was sent and how many the buttons got. */
+    const click = async (send: () => Promise<void>): Promise<[number, unknown]> => {
+      sent = 0;
+      await page.evaluate(() => Reflect.set(window, "n", 0));
+      await untilSeen(page, "pointerdown", async () => {
+        if (++sent === 2) await drop(false);
+        await send();
       });
-    const landed = (): Promise<unknown> => page.evaluate(() => Reflect.get(window, "n") ?? 0);
+      return [sent, await page.evaluate(() => Reflect.get(window, "n"))];
+    };
+    const point = (x: number, y = 20) => (): Promise<void> => page.mouse.click(x, y);
+    const own = page.frameLocator("#own").locator("button");
+    const below = page.getByText("Below");
 
     // The page's own listener swallows pointerdown; that still counts as seen.
-    await click();
-    assert.deepEqual([sent, await landed()], [1, 1]);
+    assert.deepEqual(await click(point(20)), [1, 1]);
+    // In a frame, in another site's, in one nobody can see into, and out of view: sent once.
+    assert.deepEqual(await click(point(230)), [1, 1]);
+    assert.deepEqual(await click(point(430)), [1, 0]);
+    assert.equal(await page.frameLocator("#other").locator("button").textContent(), "Far!");
+    assert.deepEqual(await click(point(630)), [1, 0]);
+    assert.deepEqual(await click(() => below.click()), [1, 1]);
+    await page.evaluate(() => scrollTo(0, 0));
+
+    // Dropped twice, then let through. The focus is in a frame, where the last click put it.
+    for (const send of [point(20), point(230), () => own.click(), () => below.click()]) {
+      await page.evaluate(() => scrollTo(0, 0));
+      await page.mouse.click(230, 20);
+      await drop(true);
+      assert.deepEqual(await click(send), [2, 1]);
+    }
 
     await drop(true);
-    setTimeout(() => void drop(false), 100);
-    await click();
-    assert.deepEqual([sent, await landed()], [3, 2]);
-
-    await drop(true);
-    await assert.rejects(click(), (err: unknown) => {
+    let tries = 0;
+    await assert.rejects(untilSeen(page, "pointerdown", () => (tries++, page.mouse.click(20, 20))), (err: unknown) => {
       assert.match(String(Reflect.get(Object(err), "message")), /took the click 3 times but the page was never sent it/);
       return true;
     });
+    assert.equal(tries, 3);
     await drop(false);
-    assert.equal(await landed(), 2);
-
-    // Inside a frame the count is the frame's: bx can't tell, so it sends once.
-    const framed = await newPage(`<iframe srcdoc="<button>In</button>" style="position:absolute;left:0;top:0;width:200px;height:80px"></iframe>`);
-    assert.equal(await framed.evaluate(countOf, { type: "pointerdown" as const, at: { x: 20, y: 20 } }), null);
+    assert.equal(await page.evaluate(() => Reflect.get(window, "n")), 1);
   },
 
   "els: fields show what they hold, and secrets only that they are filled": async (newPage) => {

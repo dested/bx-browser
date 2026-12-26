@@ -8,7 +8,8 @@ Usage: bx [--profile <name>] [--headless] [--gpu <pref>] [--json] <command> [arg
 
 Navigation
   open <url>                       open a url, then print its interactive elements;
-                                   a page that answers 400 or more says so
+                                   a page that answers 400 or more says so;
+                                   --accept / --answer <text> as for an action
   back                             go back in history
   reload                           reload the current page
   tabs                             list open tabs
@@ -49,7 +50,8 @@ Observation
   net body <id> [--from <n>]       response body of a request listed by net
   js <code | - | @file.js>         run JS in the page: an expression, or statements
                                    whose last expression is the result; - reads
-                                   stdin, @file reads a file (no shell quoting)
+                                   stdin, @file reads a file (no shell quoting);
+                                   --accept / --answer <text> as for an action
   status                           daemon, browser, tabs and recording state
 
 Interaction  (<target> = @ref | text:<t> | testid:<id> | label:<l> | role:<role>[:<name>]

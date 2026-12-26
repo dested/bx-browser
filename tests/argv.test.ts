@@ -276,6 +276,12 @@ describe("runVerb", () => {
     expect(envelope.error.nearMatches).toEqual([el]);
   });
 
+  test("an option snap or open doesn't have is not a file name or an address", async () => {
+    for (const [verb, args] of [["snap", ["--out", "a.png"]], ["open", ["--until", "Ready", "http://localhost:1"]]] as const) {
+      await expect(runVerb(globals(), verb, [...args], fakeIO(() => ({ ok: true, data: {} })))).rejects.toThrow(CliError);
+    }
+  });
+
   test("unknown verb prints the usage to stderr, exit 2", async () => {
     const io = fakeIO(() => ({ ok: true, data: null }));
     expect(await runVerb(globals(), "frobnicate", [], io)).toBe(2);

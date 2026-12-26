@@ -173,13 +173,16 @@ function compiles(source: string): boolean {
 const STATEMENT_START =
   /^(?:const|let|var|if|for|while|do|switch|try|return|throw|function|class|import|export|break|continue|debugger)\b|^async\s+function\b|^[{;]/;
 
+/** Code that ends in a value: a slash after it divides. After anything else (`(`, `=`, `return`) one opens a regex. */
+const AFTER_VALUE = /(?:[)\]}'"`]|(?<![\w$])(?!(?:return|typeof|case|in|of|do|else|void|delete|throw|new|await|yield|instanceof)\s*$)[\w$]+)\s*$/;
+
 /**
  * Where the last top-level statement with code in it starts: just after the
  * last `;` (or newline, when `newlines`) outside strings, comments, templates
  * and brackets. A heuristic, not a parser; callers check the result compiles.
  */
 export function lastStatementStart(body: string, newlines: boolean): number {
-  type Mode = "code" | "single" | "double" | "template" | "line" | "block";
+  type Mode = "code" | "single" | "double" | "template" | "line" | "block" | "regex" | "class";
   const modes: Mode[] = ["code"];
   // Bracket depth per code level; a template's ${ opens a new code level.
   const depths: number[] = [0];
@@ -202,6 +205,18 @@ export function lastStatementStart(body: string, newlines: boolean): number {
         modes.pop();
         i++;
       }
+      continue;
+    }
+    if (mode === "regex" || mode === "class") {
+      if (ch === "\\") i++;
+      else if (ch === "\n") {
+        // It was a division after all.
+        while (modes[modes.length - 1] !== "code") modes.pop();
+        i--;
+      } else if (mode === "class") {
+        if (ch === "]") modes.pop();
+      } else if (ch === "[") modes.push("class");
+      else if (ch === "/") modes.pop();
       continue;
     }
     if (mode === "single" || mode === "double") {
@@ -235,6 +250,7 @@ export function lastStatementStart(body: string, newlines: boolean): number {
     if (ch === "'") modes.push("single");
     else if (ch === '"') modes.push("double");
     else if (ch === "`") modes.push("template");
+    else if (ch === "/" && !AFTER_VALUE.test(body.slice(0, i))) modes.push("regex");
     else if (ch === "(" || ch === "[" || ch === "{") depths[level] = depth + 1;
     else if (ch === ")" || ch === "]" || ch === "}") {
       if (depth === 0 && level > 0) {

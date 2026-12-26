@@ -157,8 +157,7 @@ type Then = "els" | "text" | "snap";
 /** --settle, --then, --until, --accept and --answer: the options every action verb shares. */
 function takeActionOpts(args: string[]): { settle?: number; then?: Then; until?: string; accept?: true; answer?: string } {
   const settle = takeDelayMs(args, "--settle");
-  const accept = takeFlag(args, "--accept");
-  const answer = takeOption(args, "--answer");
+  const answers = takeAnswers(args);
   const rawThen = takeOption(args, "--then");
   const until = takeOption(args, "--until");
   if (rawThen !== undefined && rawThen !== "els" && rawThen !== "text" && rawThen !== "snap") {
@@ -168,9 +167,15 @@ function takeActionOpts(args: string[]): { settle?: number; then?: Then; until?:
     ...(settle === undefined ? {} : { settle }),
     ...(rawThen === undefined ? {} : { then: rawThen }),
     ...(until === undefined ? {} : { until }),
-    ...(accept ? { accept } : {}),
-    ...(answer === undefined ? {} : { answer }),
+    ...answers,
   };
+}
+
+/** What to answer a confirm or prompt with. */
+function takeAnswers(args: string[]): { accept?: true; answer?: string } {
+  const accept = takeFlag(args, "--accept");
+  const answer = takeOption(args, "--answer");
+  return { ...(accept ? { accept } : {}), ...(answer === undefined ? {} : { answer }) };
 }
 
 /** --from: how much of a long answer earlier calls already printed. */
@@ -373,9 +378,10 @@ export function isServed(command: string, args: string[], hasStdin = false): boo
 export async function runVerb(g: Globals, command: string, args: string[], io: VerbIO): Promise<number> {
   switch (command) {
     case "open": {
+      const answers = takeAnswers(args);
       const url = args[0];
-      if (url === undefined) throw new CliError(2, "usage: bx open <url>");
-      return send<OpenResult>(io, g, { cmd: "open", url }, (d) =>
+      if (url === undefined || url.startsWith("--")) throw new CliError(2, "usage: bx open <url> [--accept] [--answer <text>]");
+      return send<OpenResult>(io, g, { cmd: "open", url, ...answers }, (d) =>
         [
           `${formatStatus(d.status) ?? "✓"} ${d.page.title || "(untitled)"} — ${d.page.url}`,
           ...(d.dialogs ?? []).map((x) => formatDialog(x)),
@@ -512,6 +518,7 @@ export async function runVerb(g: Globals, command: string, args: string[], io: V
         throw new CliError(2, "usage: bx expect <text|url|visible|not-visible> <value>");
       }
       const kind = expectKind(rawKind);
+      if (kind === "visible" || kind === "notVisible") parseTarget(value); // a malformed one is a usage error
       const res = await io.send<ExpectResult>({ cmd: "expect", kind, value, timeoutMs }, g);
       const code = emit(io, g, res, (d) =>
         d.pass
@@ -614,6 +621,9 @@ export async function runVerb(g: Globals, command: string, args: string[], io: V
         throw new CliError(2, "--quality takes a whole number from 1 to 100");
       }
       const raw = args[0];
+      if (raw?.startsWith("--")) {
+        throw new CliError(2, `bx snap has no ${raw}: bx snap [path] [--full] [--el <target>] [--stable] [--jpeg] [--quality <n>]`);
+      }
       // A .jpg path, --quality or --jpeg all mean JPEG.
       const jpeg = jpegFlag || quality !== undefined || (raw !== undefined && /\.jpe?g$/i.test(raw));
       // Resolved here: the daemon's cwd is not the caller's.
@@ -658,9 +668,10 @@ export async function runVerb(g: Globals, command: string, args: string[], io: V
     }
 
     case "js": {
+      const answers = takeAnswers(args);
       const expression = await jsSource(io, g, args);
-      if (expression.length === 0) throw new CliError(2, "usage: bx js <expression | - | @file.js>");
-      const res = await io.send<JsResult>({ cmd: "js", expression }, g);
+      if (expression.length === 0) throw new CliError(2, "usage: bx js <expression | - | @file.js> [--accept] [--answer <text>]");
+      const res = await io.send<JsResult>({ cmd: "js", expression, ...answers }, g);
       // On stderr: scripts read the value from stdout.
       if (res.ok && !g.json) for (const d of res.data.dialogs ?? []) io.stderr(`${formatDialog(d)}\n`);
       return emit(io, g, res, (d) =>
@@ -814,7 +825,7 @@ export async function runVerb(g: Globals, command: string, args: string[], io: V
       if (sub === "distill") {
         const dir = args[1];
         if (dir === undefined) throw new CliError(2, "usage: bx record distill <dir>");
-        const res = await io.send<RecordStopResult>({ cmd: "recordDistill", dir: path.resolve(io.cwd, dir) }, g);
+        const res = await io.send<RecordStopResult>({ cmd: "recordDistill", dir: callerFile(dir, io.cwd, io.wsl) }, g);
         const code = emit(io, g, res, (d) =>
           renderPackage(d.distill === "done" ? "✓ distilled" : "✗ distill failed", d),
         );

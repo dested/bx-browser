@@ -159,12 +159,15 @@ const tabPin = { tab: z.number().int().nonnegative().optional() };
 // action. Without either, confirm and prompt are cancelled. accept presses OK (a
 // prompt keeps its default text); answer types into a prompt and presses OK.
 // Every dialog is reported in ActionResult.dialogs either way.
+const dialogAnswer = {
+  accept: z.boolean().optional(),
+  answer: z.string().optional(),
+};
 const actionOpts = {
   settle: z.number().int().nonnegative().optional(),
   then: z.enum(["els", "text", "snap"]).optional(),
   until: z.string().min(1).optional(),
-  accept: z.boolean().optional(),
-  answer: z.string().optional(),
+  ...dialogAnswer,
 };
 
 // console and net. page: only the document on screen (what the CLI asks for);
@@ -176,7 +179,7 @@ const entryScope = {
 };
 
 export const CmdSchema = z.discriminatedUnion("cmd", [
-  z.object({ cmd: z.literal("open"), url: z.string(), ...tabPin }),
+  z.object({ cmd: z.literal("open"), url: z.string(), ...dialogAnswer, ...tabPin }),
   z.object({
     cmd: z.literal("els"),
     all: z.boolean().optional(), // every element, ELS_ALL_MAX_CHARS at a time
@@ -286,7 +289,7 @@ export const CmdSchema = z.discriminatedUnion("cmd", [
     id: z.number().int().nonnegative(),
     from: z.number().int().nonnegative().optional(), // start at this character
   }),
-  z.object({ cmd: z.literal("js"), expression: z.string(), ...tabPin }),
+  z.object({ cmd: z.literal("js"), expression: z.string(), ...dialogAnswer, ...tabPin }),
   // Install an in-page controller and poll a predicate — entirely daemon-side,
   // zero model turns while it runs. THE primitive for driving real-time games:
   // `install` runs once (statements; e.g. set the app's per-frame input hook),

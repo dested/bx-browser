@@ -156,6 +156,14 @@ describe("statement rewrite", () => {
     expect(await run("const v = 4\nv\n// trailing note\n")).toBe(4);
   });
 
+  test("a quote, a slash or a ; inside a regex isn't one", async () => {
+    expect(await run("const s = 'a\"b'.replace(/[\"'/]/g, ''); s")).toBe("ab");
+    expect(await run("const m = /;/.test('a;b'); m")).toBe(true);
+    expect(await run("const f = (x) => /'/.test(x)\nf(\"'\")")).toBe(true);
+    expect(await run("const a = 8; const q = 2; const s = \"/\"; a / q / 2 + s")).toBe("2/");
+    expect(await run("const xs = [8]; const r = xs[0] / 2; const t = (4) / 2; r + t")).toBe(6);
+  });
+
   test("a continued chain falls back to the last ; split", async () => {
     expect(await run("const a = [3, 1, 2];\na\n  .sort()\n  .join(',')")).toBe("1,2,3");
   });

@@ -398,12 +398,19 @@ function scoped<T extends { tab?: number; doc?: number; earlier?: true }>(
   docs: Buffers["docs"],
   scope: EntryScope,
   cap: number,
+  matters: (e: T) => boolean,
 ): EntriesResult<T> {
   const inside = matched.filter(
     (e) => (scope.tab === undefined || e.tab === scope.tab) && (scope.page !== true || !isEarlier(e, docs)),
   );
+  // The newest, except that errors keep up to half the places: noise after them can't push them out.
+  const kept = new Set(inside.filter(matters).slice(-Math.floor(cap / 2)));
+  for (let i = inside.length - 1; i >= 0 && kept.size < cap; i--) {
+    const e = inside[i];
+    if (e) kept.add(e);
+  }
   return {
-    entries: inside.slice(-cap).map((e) => (isEarlier(e, docs) ? { ...e, earlier: true } : e)),
+    entries: inside.filter((e) => kept.has(e)).map((e) => (isEarlier(e, docs) ? { ...e, earlier: true } : e)),
     older: Math.max(0, inside.length - cap),
     elsewhere: matched.length - inside.length,
   };
@@ -423,7 +430,7 @@ export function queryConsole(
     const re = filterRegex(opts.filter);
     entries = entries.filter((e) => re.test(e.text) || (e.source !== undefined && re.test(e.source)));
   }
-  return scoped(entries, buffers.docs, opts, BUDGET.CONSOLE_MAX_ENTRIES);
+  return scoped(entries, buffers.docs, opts, BUDGET.CONSOLE_MAX_ENTRIES, (e) => e.level === "error" || e.level === "pageerror");
 }
 
 /** `all`: every resource type; otherwise documents, xhr and fetch only. */
@@ -442,7 +449,7 @@ export function queryNet(
     const re = filterRegex(opts.filter);
     entries = entries.filter((e) => re.test(e.url));
   }
-  return scoped(entries, buffers.docs, opts, BUDGET.NET_MAX_ENTRIES);
+  return scoped(entries, buffers.docs, opts, BUDGET.NET_MAX_ENTRIES, (e) => e.failed);
 }
 
 /** Content types whose bodies are text worth showing a model. */

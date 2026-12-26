@@ -19,6 +19,7 @@ import type {
   CmdResult,
   ConsoleEntry,
   EntriesResult,
+  ExpectResult,
   JsResult,
   NetEntry,
   OpenResult,
@@ -273,6 +274,61 @@ export default flow("answers", async (b) => {
       fs.rmSync(file, { force: true });
       fs.rmdirSync(dir);
     }
+  },
+  TIMEOUT,
+);
+
+const show = async (html: string): Promise<OpenResult> =>
+  ok(await cmd<OpenResult>(PROFILE, { cmd: "open", url: `data:text/html,${encodeURIComponent(html)}` }), "open");
+
+test(
+  "expect visible and not-visible look for what a click would find",
+  async () => {
+    const { els } = await show(`<div data-testid="spinner">Loading</div><button aria-label="Close">x</button><button>Row</button><button>Row</button>
+      <p id="gone" data-testid="gone" hidden>Gone</p>`);
+    const passes = async (kind: "visible" | "notVisible", value: string): Promise<boolean> =>
+      ok(await cmd<ExpectResult>(PROFILE, { cmd: "expect", kind, value, timeoutMs: 150 }), value).pass;
+    for (const there of ["testid:spinner", "Close", "role:button:Close", "Row", "Loading", "#gone ~ *, div", `@${els.els[0]?.ref}`]) {
+      expect([there, await passes("visible", there), await passes("notVisible", there)]).toEqual([there, true, false]);
+    }
+    for (const absent of ["testid:gone", "testid:nope", "Gone", "#gone", "role:dialog", "@99"]) {
+      expect([absent, await passes("visible", absent), await passes("notVisible", absent)]).toEqual([absent, false, true]);
+    }
+  },
+  TIMEOUT,
+);
+
+test(
+  "js and open answer popups, and console --all keeps the errors",
+  async () => {
+    const asks = "data:text/html,<script>document.title = String(confirm('In?'))</script>";
+    const opened = ok(await cmd<OpenResult>(PROFILE, { cmd: "open", url: asks, accept: true }), "open --accept");
+    expect([opened.page.title, opened.dialogs?.[0]?.did]).toEqual(["true", "accepted"]);
+    const js = ok(await cmd<JsResult>(PROFILE, { cmd: "js", expression: "prompt('Who?')", answer: "Sal" }), "js --answer");
+    expect(js.value).toBe('"Sal"');
+
+    await show(`<script>console.error("early"); for (let i = 0; i < 60; i++) console.log("noise " + i)</script>`);
+    const seen = ok(await cmd<EntriesResult<ConsoleEntry>>(PROFILE, { cmd: "console", all: true, page: true, counted: true }), "console");
+    expect(seen.entries.map((e) => e.text).filter((x) => /early|noise 59/.test(x))).toEqual(["early", "noise 59"]);
+    expect([seen.entries.length, seen.older]).toEqual([BUDGET.CONSOLE_MAX_ENTRIES, 61 - BUDGET.CONSOLE_MAX_ENTRIES]);
+  },
+  TIMEOUT,
+);
+
+test(
+  "a flow's tab draws at full speed behind another, clicks or not",
+  async () => {
+    const tab = ok(await cmd<TabsResult>(PROFILE, { cmd: "tabNew", background: true }), "a background tab").created?.id;
+    ok(await cmd<OpenResult>(PROFILE, { cmd: "open", url: "data:text/html,<button>Go</button>", tab }), "open");
+    ok(await cmd<ActionResult>(PROFILE, { cmd: "click", target: { text: "Go" }, tab }), "click");
+    const began = performance.now();
+    for (let i = 0; i < 3; i++) ok(await cmd<ActionResult>(PROFILE, { cmd: "mouse", action: "click", x: 20 + i, y: 20, tab }), "mouse");
+    expect(performance.now() - began).toBeLessThan(2500); // a second each at one frame a second
+    const frames = `new Promise((done) => { let n = 0; const end = performance.now() + 1000;
+      const next = () => (performance.now() > end ? done(n) : (n++, requestAnimationFrame(next))); next(); })`;
+    expect(Number(ok(await cmd<JsResult>(PROFILE, { cmd: "js", expression: frames, tab }), "frames").value)).toBeGreaterThan(15);
+    expect(ok(await cmd<TabsResult>(PROFILE, { cmd: "tabs" }), "tabs").pages.find((x) => x.active)?.id).not.toBe(tab);
+    ok(await cmd<TabsResult>(PROFILE, { cmd: "tabClose", tab }), "close");
   },
   TIMEOUT,
 );

@@ -2,6 +2,17 @@
 
 Newest first. Append-only; supersede, never delete.
 
+## 2026-12-26 — A headless flow gets its own window; `expect visible` finds what a click finds
+
+**Why:** Chrome throttles a tab behind another one to a frame a second once it has been clicked, so a flow's game ran at
+a quarter of its speed and each `b.mouse` took a second. Game Creators Club had written its own runner around it. In a
+window of its own a tab is behind nothing; two flows and the caller's own tab all draw at 120.
+`expect not-visible testid:x` passed while x was on screen, because anything but a selector was looked up as text. It now
+passes only when no text, no selector and no click target by that name shows.
+Found by Gemini 4 Neon's audit of board #1335, or while fixing what it found. Its full report: W:\junk\bx\neon-ideas.md.
+**Rejected:** bringing the flow's tab to the front (two flows in one browser would fight over it); counting input events
+only in the frame under the pointer (a closed shadow root hides which one that is, and a wrong guess clicks twice).
+
 ## 2026-12-25 — The skill teaches driving by hand; `bx agent` is a help topic
 
 **Why:** In the 6.6 weeks the third evaluation measured, agents ran 10,056 turns by hand and 37 through `bx agent`, 12
